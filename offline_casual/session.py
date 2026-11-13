@@ -18,6 +18,7 @@ PERFORMANCE = {'low': (12, 8.0), 'balanced': (18, 5.0), 'high': (24, 3.0)}
 MODES = {'pl': 'payload', 'plr': 'payload_race', 'koth': 'koth', 'cp': 'control_points',
          'ctf': 'ctf', 'arena': 'arena', 'sd': 'special_delivery', 'pd': 'player_destruction',
          'rd': 'robot_destruction', 'pass': 'passtime'}
+SERVER_FILES = ('srcds_run_64', 'srcds_linux64', 'srcds_run', 'srcds_win64.exe', 'srcds.exe')
 
 
 def valid_map(name):
@@ -34,17 +35,20 @@ def maps(server: Path):
 
 
 def server_executable(root: Path):
-    names = ('srcds_win64.exe', 'srcds.exe') if os.name == 'nt' else ('srcds_run', 'srcds_linux64')
+    # The legacy srcds_run defaults to srcds_linux (32-bit), even on x86-64.
+    # Our runtime/extensions target x64. Keep Valve's x64 wrapper first so it
+    # supplies the correct library paths; never silently fall back to 32-bit.
+    names = ('srcds_win64.exe', 'srcds.exe') if os.name == 'nt' else ('srcds_run_64', 'srcds_linux64')
     for name in names:
         if (root/name).is_file():
             return root/name
-    raise ValueError(f'В каталоге {root} не найден srcds_run / srcds_linux64 (Windows: srcds.exe). Установите отдельный TF2 dedicated server, app 232250, через SteamCMD; одной папки tf недостаточно.')
+    raise ValueError(f'В каталоге {root} не найден 64-битный сервер srcds_run_64 / srcds_linux64 (Windows: srcds_win64.exe). Установите или проверьте отдельный TF2 dedicated server, app 232250, через SteamCMD. Старый Linux srcds_run запускает 32-битный сервер и здесь не используется.')
 
 
 def check_server(root: Path, tf2: Path | None = None):
     root = Path(root).expanduser().resolve()
     # A file chooser may point at srcds_run or the server's tf subfolder.
-    if root.is_file() and root.name in ('srcds_run', 'srcds_linux64', 'srcds_win64.exe', 'srcds.exe'):
+    if root.is_file() and root.name in SERVER_FILES:
         root = root.parent
     elif root.name == 'tf' and root.is_dir():
         root = root.parent
@@ -52,7 +56,7 @@ def check_server(root: Path, tf2: Path | None = None):
         raise ValueError(
             f'Не найден отдельный сервер TF2 в каталоге:\n{root}\n'
             'Выберите корень dedicated server (app 232250), где рядом находятся\n'
-            'папка tf и srcds_run / srcds_linux64 (Windows: srcds.exe).\n'
+            'папка tf и srcds_run_64 / srcds_linux64 (Windows: srcds_win64.exe).\n'
             'Если установлен только клиент Steam TF2, сервер нужно установить\n'
             'отдельно через SteamCMD. Создание пустой папки tf не заменяет установку.\n'
             'Инструкция: docs/INSTALL.ru.md'
@@ -183,12 +187,21 @@ def launch(root: Path, settings: dict, state: Path):
         config_path.write_bytes(payload)
         manifest['files'][rel] = _sha(payload)
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
-        command = [str(server_executable(root)), '-game', 'tf', '-insecure', '-nohltv', '-norestart',
+        executable = server_executable(root)
+        command = [str(executable), '-game', 'tf', '-insecure', '-nohltv', '-norestart',
                    '-ip', '127.0.0.1', '-port', '27015', '-maxplayers', str(settings['maxplayers']),
                    '+sv_lan', '1', '+sv_cheats', '1', '+map', settings['map']]
+        environment = os.environ.copy()
+        if executable.name == 'srcds_linux64':
+            # Direct-binary fallback has no Valve shell wrapper to set this.
+            paths = [str(root/'bin/linux64'), str(root/'bin')]
+            if environment.get('LD_LIBRARY_PATH'): paths.append(environment['LD_LIBRARY_PATH'])
+            environment['LD_LIBRARY_PATH'] = os.pathsep.join(paths)
         with (state/'server.log').open('ab') as log:
+            log.write(('\n[Offline Casual] Launch argv: '+json.dumps(command, ensure_ascii=False)+'\n').encode('utf-8'))
+            log.flush()
             process = subprocess.Popen(command, cwd=root, stdout=log, stderr=subprocess.STDOUT,
-                                       start_new_session=(os.name != 'nt'))
+                                       env=environment, start_new_session=(os.name != 'nt'))
         (lock/'pid').write_text(str(process.pid))
         return process, lock
     except BaseException:

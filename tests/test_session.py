@@ -4,10 +4,11 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from offline_casual import keyvalues
 from offline_casual.profiles import generate_pool, difficulty_config, pool_config
 from offline_casual.session import (check_server, install, uninstall, plan, launch,
-                                    clear_lock, terminate_server, maps, client_executable)
+                                    clear_lock, terminate_server, maps, client_executable, server_executable)
 from offline_casual.storage import Save
 from offline_casual.cli import ready
 
@@ -18,7 +19,7 @@ class SessionTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.server = self.root/'dedicated'
         (self.server/'tf/maps').mkdir(parents=True)
-        self.exe = self.server/('srcds_win64.exe' if os.name == 'nt' else 'srcds_run')
+        self.exe = self.server/('srcds_win64.exe' if os.name == 'nt' else 'srcds_run_64')
         self.exe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         self.exe.chmod(0o755)
         (self.server/'tf/maps/koth_viaduct.bsp').write_bytes(b'fixture, not a real BSP')
@@ -40,6 +41,40 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(check_server(self.server/'tf'), self.server)
         self.assertEqual(check_server(self.exe), self.server)
         self.assertEqual(maps(self.server/'tf')[0]['name'], 'koth_viaduct')
+
+    @unittest.skipIf(os.name == 'nt', 'Linux architecture selection')
+    def test_x64_wrapper_wins_over_legacy_script_and_direct_binary(self):
+        (self.server/'srcds_run').write_text('#!/bin/sh\nexit 99\n')
+        (self.server/'srcds_linux64').touch()
+        self.assertEqual(server_executable(self.server), self.exe)
+        # A legacy file selection is normalized to the root, not executed.
+        self.assertEqual(check_server(self.server/'srcds_run'), self.server)
+
+    @unittest.skipIf(os.name == 'nt', 'Linux architecture selection')
+    def test_legacy_only_server_is_rejected(self):
+        self.exe.rename(self.server/'srcds_run')
+        with self.assertRaisesRegex(ValueError, '64-битный'):
+            check_server(self.server)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX process fixture, not a TF2 runtime test')
+    def test_direct_x64_fallback_has_library_path_and_keeps_parent_environment(self):
+        self.exe.unlink()
+        direct = self.server/'srcds_linux64'
+        direct.write_text('#!/bin/sh\nprintf "OC_LIBRARY_PATH=%s\\n" "$LD_LIBRARY_PATH"\n')
+        direct.chmod(0o755)
+        (self.server/'srcds_run').touch()
+        install(self.server, self.save, plugin=self.plugin)
+        with patch.dict(os.environ, {'LD_LIBRARY_PATH': '/parent/runtime'}):
+            process, lock = launch(self.server, plan(self.server, 'koth_viaduct'), self.root/'state')
+            try:
+                process.wait(timeout=5)
+                log = (self.root/'state/server.log').read_text()
+                self.assertIn(str(direct), log)
+                self.assertIn(f'OC_LIBRARY_PATH={self.server}/bin/linux64:{self.server}/bin:/parent/runtime', log)
+                self.assertEqual(os.environ['LD_LIBRARY_PATH'], '/parent/runtime')
+            finally:
+                if process.poll() is None: terminate_server(process); process.wait(timeout=5)
+                clear_lock(lock)
 
     def test_missing_server_has_real_installation_instructions(self):
         with self.assertRaisesRegex(ValueError, 'SteamCMD'):

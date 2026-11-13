@@ -19,7 +19,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from .keyvalues import parse
-from .session import check_server, install, terminate_server
+from .session import SERVER_FILES, check_server, install, terminate_server
 from .storage import Save
 
 LOCK_FILE = Path(__file__).parent/'data/runtime-linux.json'
@@ -63,7 +63,7 @@ def default_server(state):
 
 def validate_target(server, client=None):
     server = Path(server).expanduser().resolve()
-    if (server.is_file() and server.name in ('srcds_run', 'srcds_linux64', 'srcds_win64.exe', 'srcds.exe')) or (server.name == 'tf' and server.is_dir()):
+    if (server.is_file() and server.name in SERVER_FILES) or (server.name == 'tf' and server.is_dir()):
         server = check_server(server, client)
     if client is not None:
         client = Path(client).expanduser().resolve()

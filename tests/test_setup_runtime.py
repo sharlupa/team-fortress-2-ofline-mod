@@ -38,7 +38,7 @@ class SetupTests(unittest.TestCase):
 
     def downloaded_server(self):
         (self.server/'tf/maps').mkdir(parents=True, exist_ok=True)
-        (self.server/'srcds_run').write_text('fixture only')
+        (self.server/'srcds_run_64').write_text('fixture only')
         (self.server/'steamapps').mkdir(exist_ok=True)
         (self.server/'steamapps/appmanifest_232250.acf').write_text(dumps({'AppState': {'appid': '232250', 'StateFlags': '4'}}))
 

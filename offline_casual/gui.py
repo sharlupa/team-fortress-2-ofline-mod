@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox
 from tkinter import font
+from tkinter.scrolledtext import ScrolledText
 from .storage import Save
 from .discovery import discover, inspect_profile
 from .session import maps, plan, launch, connect_client, clear_lock, terminate_server, client_executable
@@ -17,7 +18,7 @@ from .setup_runtime import SetupCancelled, default_server, prepare_server, valid
 
 class App:
     def __init__(self, root, state):
-        self.root, self.state = root, Path(state)
+        self.root, self.state = root, Path(state).expanduser().resolve()
         self.save = Save(self.state/'profile.sqlite3')
         self.process = None
         self.lock = None
@@ -92,6 +93,7 @@ class App:
         self.play_button = ttk.Button(actions, text='Играть', command=lambda: self.safe(self.play))
         self.play_button.pack(side='left', padx=8)
         ttk.Button(actions, text='Остановить', command=self.stop).pack(side='left')
+        ttk.Button(actions, text='Показать лог', command=lambda: self.safe(self.show_log)).pack(side='left', padx=8)
         ttk.Button(panel, text='Найти TF2 и импортировать доступные настройки', command=lambda: self.safe(self.do_import)).grid(row=10, column=0, columnspan=3, sticky='w')
         ttk.Label(panel, text='Штатный рюкзак и магазин TF2 ещё не подключены к локальному профилю.', wraplength=850).grid(row=11, column=0, columnspan=3, sticky='w', pady=(12, 0))
         ttk.Label(panel, textvariable=self.status, wraplength=850).grid(row=12, column=0, columnspan=3, sticky='w', pady=12)
@@ -101,6 +103,41 @@ class App:
         except Exception as error:
             logging.exception('GUI operation failed')
             messagebox.showerror('Offline Casual', str(error), parent=self.root)
+
+    def show_log(self):
+        window = tk.Toplevel(self.root)
+        window.title('Журналы Offline Casual')
+        window.geometry('950x550')
+        body = ttk.Frame(window, padding=12); body.pack(fill='both', expand=True)
+        selected = tk.StringVar(value='server.log')
+        controls = ttk.Frame(body); controls.pack(fill='x')
+        choice = ttk.Combobox(controls, textvariable=selected,
+                              values=('server.log', 'setup.log', 'launcher.log'), state='readonly')
+        choice.pack(side='left')
+        path_label = ttk.Label(body, wraplength=900)
+        path_label.pack(anchor='w', pady=8)
+        text = ScrolledText(body, wrap='none', font=('DejaVu Sans Mono', 10))
+        text.pack(fill='both', expand=True)
+
+        def refresh(*_):
+            path = self.state/selected.get()
+            path_label.configure(text=str(path))
+            try:
+                with path.open('rb') as stream:
+                    stream.seek(0, 2)
+                    size = stream.tell()
+                    stream.seek(max(0, size-65536))
+                    content = stream.read(65536).decode('utf-8', errors='replace')
+                if size > 65536: content = '[Показаны последние 64 КиБ журнала]\n'+content
+            except OSError as error:
+                content = f'Журнал пока недоступен:\n{error}'
+            text.configure(state='normal')
+            text.delete('1.0', 'end'); text.insert('1.0', content)
+            text.see('end'); text.configure(state='disabled')
+
+        ttk.Button(controls, text='Обновить', command=refresh).pack(side='left', padx=8)
+        choice.bind('<<ComboboxSelected>>', refresh)
+        refresh()
 
     def browse(self, variable):
         folder = filedialog.askdirectory(parent=self.root)
@@ -191,7 +228,7 @@ class App:
                 self.save.ingest(event_path(self.active_server))
                 if self.process.poll() is not None:
                     terminate_server(self.process)
-                    self.status.set(f'Сервер завершён: {self.process.returncode}. Проверьте server.log.')
+                    self.status.set(f'Сервер завершён: {self.process.returncode}. Лог: {self.state / "server.log"}. Кнопка «Показать лог» открывает его прямо здесь.')
                     clear_lock(self.lock)
                     self.process = None
                     self.stopping_at = None

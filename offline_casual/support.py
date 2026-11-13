@@ -4,7 +4,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-KNOWN_FILES = ('tf', 'srcds_run', 'srcds_linux64', 'srcds.exe', 'srcds_win64.exe',
+KNOWN_FILES = ('tf', 'srcds_run_64', 'srcds_run', 'srcds_linux64', 'srcds.exe', 'srcds_win64.exe',
                'tf_linux64', 'tf_win64.exe', 'tf.exe')
 VERSION_KEYS = {'PatchVersion', 'ClientVersion', 'ServerVersion', 'ProductName', 'appID'}
 
