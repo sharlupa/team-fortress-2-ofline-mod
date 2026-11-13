@@ -24,11 +24,15 @@ class SetupTests(unittest.TestCase):
         self.state = self.root/'state'
         self.server = default_server(self.state)
         self.archive = self.root/'addon.tar.gz'
+        self.gamedata = 'tf/addons/sourcemod/gamedata/funcommands.games.txt'
         with tarfile.open(self.archive, 'w:gz') as tar:
-            item = tarfile.TarInfo('addons/sourcemod/extensions/x64/fixture.so')
-            data = b'explicit test fixture, not an executable'
-            item.size = len(data); item.mode = 0o644
-            tar.addfile(item, io.BytesIO(data))
+            for name, data in [
+                ('addons/sourcemod/extensions/x64/fixture.so', b'explicit test fixture, not an executable'),
+                (self.gamedata.removeprefix('tf/'), b'"Games" { "#default" { } }\n'),
+            ]:
+                item = tarfile.TarInfo(name)
+                item.size = len(data); item.mode = 0o644
+                tar.addfile(item, io.BytesIO(data))
         self.asset = {'name': 'fixture', 'version': 'test', 'url': 'https://example.invalid/test.tar.gz',
                       'sha256': hashlib.sha256(self.archive.read_bytes()).hexdigest()}
         self.lock = {'server_app': 232250, 'addons': [self.asset]}
@@ -105,6 +109,59 @@ class SetupTests(unittest.TestCase):
         with self.assertRaisesRegex(SetupError, 'посторонний'):
             self.provision()
         self.assertEqual(file.read_bytes(), b'user modification')
+
+    def test_owned_gamedata_change_does_not_reinstall_or_access_network(self):
+        self.provision()
+        file = self.server/self.gamedata
+        original = file.read_bytes()
+        file.write_bytes(b'"Games" { "#default" { "Keys" { "fixture" "updated" } } }\n')
+        with patch('offline_casual.setup_runtime.download_asset', side_effect=AssertionError('network requested')):
+            self.assertEqual(prepare_server(self.server, self.state, lock=self.lock,
+                             runner=lambda *args: self.fail('SteamCMD must not run')), self.server)
+        record = json.loads((self.server/'.offline-casual-runtime.json').read_text())
+        self.assertEqual(record['files'][self.gamedata], hashlib.sha256(original).hexdigest())
+        self.assertEqual(record['preserved_gamedata'][self.gamedata], hashlib.sha256(file.read_bytes()).hexdigest())
+        self.assertIn(b'updated', file.read_bytes())
+
+    def test_owned_gamedata_survives_recovery_from_the_reported_conflict(self):
+        self.provision()
+        file = self.server/self.gamedata; file.write_bytes(b'local updated gamedata fixture')
+        manifest = self.server/'.offline-casual-runtime.json'
+        record = json.loads(manifest.read_text()); record['status'] = 'incomplete'
+        record['last_error'] = 'reported gamedata conflict fixture'
+        manifest.write_text(json.dumps(record))
+        messages = []
+        self.assertEqual(self.provision(notify=messages.append), self.server)
+        self.assertEqual(file.read_bytes(), b'local updated gamedata fixture')
+        self.assertEqual(json.loads(manifest.read_text())['status'], 'ready')
+        self.assertNotIn('last_error', json.loads(manifest.read_text()))
+        self.assertTrue(any('Сохранена локальная gamedata' in message for message in messages))
+
+    def test_unowned_gamedata_is_not_silently_adopted(self):
+        self.downloaded_server()
+        file = self.server/self.gamedata; file.parent.mkdir(parents=True)
+        file.write_bytes(b'pre-existing unrelated gamedata')
+        with self.assertRaisesRegex(SetupError, 'посторонний'):
+            self.provision()
+        self.assertEqual(file.read_bytes(), b'pre-existing unrelated gamedata')
+
+    def test_owned_gamedata_symlink_cannot_escape_server(self):
+        self.provision()
+        file = self.server/self.gamedata; file.unlink()
+        outside = self.root/'outside.txt'; outside.write_bytes(b'keep outside')
+        file.symlink_to(outside)
+        with self.assertRaisesRegex(SetupError, 'выходит'):
+            self.provision()
+        self.assertEqual(outside.read_bytes(), b'keep outside')
+
+    def test_gamedata_change_does_not_allow_modified_binaries(self):
+        self.provision()
+        (self.server/self.gamedata).write_bytes(b'updated gamedata')
+        binary = self.server/'tf/addons/sourcemod/extensions/x64/fixture.so'
+        binary.write_bytes(b'modified binary fixture')
+        with self.assertRaisesRegex(SetupError, 'посторонний'):
+            self.provision()
+        self.assertEqual(binary.read_bytes(), b'modified binary fixture')
 
     def test_removed_manager_is_restored_on_next_play(self):
         self.provision()

@@ -156,6 +156,34 @@ def extract_archive(archive, destination):
                 target.chmod(entry.mode & 0o755)
 
 
+def _is_gamedata(relative):
+    path = PurePosixPath(relative)
+    return (not path.is_absolute() and '..' not in path.parts and
+            path.parts[:4] == ('tf', 'addons', 'sourcemod', 'gamedata') and
+            path.suffix == '.txt')
+
+
+def _runtime_files_intact(server, record):
+    """Keep owned, mutable gamedata; verify binaries against installed hashes.
+
+    SourceMod's updater changes gamedata after boot. The original package hash
+    remains in files; observed local hashes are recorded separately, not trusted
+    as proof that the updater authored or validated the local contents.
+    """
+    preserved = {}
+    for relative, expected in record['files'].items():
+        target = server/relative
+        if not target.resolve().is_relative_to(server) or not target.is_file():
+            return False
+        current = _digest(target)
+        if current != expected:
+            if not _is_gamedata(relative):
+                return False
+            preserved[relative] = current
+    record['preserved_gamedata'] = preserved
+    return True
+
+
 def _install_addon(archive, server, record, notify, cancel):
     with tempfile.TemporaryDirectory(prefix='oc-addon-', dir=server) as stage:
         stage = Path(stage)
@@ -170,8 +198,15 @@ def _install_addon(archive, server, record, notify, cancel):
             if not target.resolve().is_relative_to(server):
                 raise SetupError('Путь дополнения выходит за каталог сервера.')
             digest = _digest(source)
-            if target.exists() and _digest(target) not in (digest, record['files'].get(relative.as_posix())):
-                raise SetupError(f'Сохранён изменённый/посторонний файл: {relative}. Установка остановлена без его перезаписи.')
+            previous = record['files'].get(relative.as_posix())
+            if target.exists():
+                current = _digest(target)
+                if current not in (digest, previous):
+                    if previous is not None and _is_gamedata(relative.as_posix()):
+                        record.setdefault('preserved_gamedata', {})[relative.as_posix()] = current
+                        notify(f'Сохранена локальная gamedata: {relative}. SourceMod может обновлять этот файл после запуска.')
+                        continue
+                    raise SetupError(f'Сохранён изменённый/посторонний файл: {relative}. Установка остановлена без его перезаписи.')
             entries.append((source, target, relative.as_posix(), digest))
         for source, target, relative, digest in entries:
             _check_cancel(cancel)
@@ -182,6 +217,7 @@ def _install_addon(archive, server, record, notify, cancel):
             temp.chmod(source.stat().st_mode & 0o755)
             temp.replace(target)
             record['files'][relative] = digest
+            record.get('preserved_gamedata', {}).pop(relative, None)
 
 
 def run_steamcmd(command, log_path, notify, cancel=None, timeout=7200):
@@ -304,9 +340,14 @@ def prepare_server(server, state, client=None, notify=None, cancel=None, *, lock
         if record.get('status') == 'ready' and record.get('signature') == signature:
             try:
                 check_server(server, client)
-                intact = all((server/name).is_file() and _digest(server/name) == digest for name, digest in record['files'].items())
+                old_preserved = record.get('preserved_gamedata', {})
+                intact = _runtime_files_intact(server, record)
                 expected = _digest(PROJECT/'build/offline_casual.smx')
                 if intact and record.get('manager_sha256') == expected and _manager_intact(server, expected):
+                    if old_preserved != record['preserved_gamedata']:
+                        _json_write(manifest, record)
+                    if record['preserved_gamedata']:
+                        notify(f'Сохранены локальные gamedata SourceMod: {len(record["preserved_gamedata"])} файлов. Переустановка не требуется.')
                     notify('Сервер подготовлен. Использую локальные файлы без подключения к сети.')
                     return server
             except (OSError, ValueError):
@@ -329,6 +370,7 @@ def prepare_server(server, state, client=None, notify=None, cancel=None, *, lock
             try: install(server, save, client)
             finally: save.close()
             record.update(status='ready', manager_sha256=_digest(PROJECT/'build/offline_casual.smx'))
+            record.pop('last_error', None)
             _json_write(manifest, record)
             notify('Сервер и дополнения установлены. Запускаю локальный матч.')
             return server
