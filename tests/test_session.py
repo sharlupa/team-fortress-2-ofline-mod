@@ -7,7 +7,7 @@ from pathlib import Path
 from offline_casual import keyvalues
 from offline_casual.profiles import generate_pool, difficulty_config, pool_config
 from offline_casual.session import (check_server, install, uninstall, plan, launch,
-                                    clear_lock, terminate_server, maps)
+                                    clear_lock, terminate_server, maps, client_executable)
 from offline_casual.storage import Save
 from offline_casual.cli import ready
 
@@ -35,6 +35,37 @@ class SessionTests(unittest.TestCase):
 
     def test_nested_server_is_refused(self):
         with self.assertRaises(ValueError): check_server(self.server, self.root)
+
+    def test_server_tf_folder_or_executable_is_normalized(self):
+        self.assertEqual(check_server(self.server/'tf'), self.server)
+        self.assertEqual(check_server(self.exe), self.server)
+        self.assertEqual(maps(self.server/'tf')[0]['name'], 'koth_viaduct')
+
+    def test_missing_server_has_real_installation_instructions(self):
+        with self.assertRaisesRegex(ValueError, 'SteamCMD'):
+            check_server(self.root/'not-installed')
+
+    def test_client_tf_subfolder_cannot_bypass_isolation(self):
+        (self.server/'tf_linux64').touch()
+        with self.assertRaises(ValueError):
+            check_server(self.server/'tf')
+
+    def test_client_folder_is_validated_before_starting_a_process(self):
+        client = self.root/'Team Fortress 2'
+        (client/'tf').mkdir(parents=True)
+        exe = client/('tf_win64.exe' if os.name == 'nt' else 'tf_linux64')
+        exe.touch()
+        self.assertEqual(client_executable(client/'tf'), exe)
+        self.assertEqual(client_executable(exe), exe)
+        with self.assertRaises(ValueError): client_executable(self.server)
+
+    def test_client_tf_selection_still_protects_whole_client_tree(self):
+        client = self.root/'client'
+        (client/'tf').mkdir(parents=True)
+        server = client/'nested-server'
+        (server/'tf').mkdir(parents=True)
+        (server/self.exe.name).touch()
+        with self.assertRaises(ValueError): check_server(server, client/'tf')
 
     def test_separate_server_in_same_steam_library_is_allowed(self):
         steamapps = self.root/'Steam/steamapps'

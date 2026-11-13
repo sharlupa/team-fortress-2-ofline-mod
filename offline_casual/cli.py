@@ -18,6 +18,13 @@ def main(argv=None):
     sub.add_parser('profile')
     sub.add_parser('gui')
     sub.add_parser('diagnose-gui', help='Check Python/Tk libraries without opening a window')
+    support = sub.add_parser('support-report', help='Read only version/addon metadata; no cfg or binaries')
+    support.add_argument('--tf2', type=Path)
+    support.add_argument('--server', type=Path)
+    support.add_argument('--output', type=Path, required=True)
+    cache = sub.add_parser('cache-tf2-data', help='Snapshot installed item/store text files; no live prices are invented')
+    cache.add_argument('--tf2', type=Path, required=True)
+    cache.add_argument('--destination', type=Path, required=True)
     imp = sub.add_parser('import-local')
     imp.add_argument('tf2', type=Path)
     for command in ('install', 'uninstall', 'maps', 'play', 'ingest'):
@@ -61,7 +68,16 @@ def main(argv=None):
         return
     save = Save(args.state/'profile.sqlite3')
     try:
-        if args.command == 'discover': result = discover()
+        if args.command == 'support-report':
+            from .support import support_report
+            result = support_report(args.tf2, args.server)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            with args.output.open('x', encoding='utf-8') as stream:
+                json.dump(result, stream, ensure_ascii=False, indent=2)
+        elif args.command == 'cache-tf2-data':
+            from .support import cache_tf2_data
+            result = cache_tf2_data(args.tf2, args.destination)
+        elif args.command == 'discover': result = discover()
         elif args.command == 'profile': result = save.summary()
         elif args.command == 'import-local':
             result = inspect_profile(args.tf2)

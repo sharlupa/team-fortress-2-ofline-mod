@@ -1,5 +1,4 @@
 """Local desktop launcher. Tk is optional; the CLI works without a display."""
-import json
 import logging
 import time
 import tkinter as tk
@@ -8,7 +7,7 @@ from tkinter import ttk, filedialog, messagebox
 from tkinter import font
 from .storage import Save
 from .discovery import discover, inspect_profile
-from .session import install, maps, plan, launch, connect_client, clear_lock, terminate_server
+from .session import install, maps, plan, launch, connect_client, clear_lock, terminate_server, check_server, client_executable
 from .cli import event_path, read_status, ready
 
 
@@ -25,8 +24,8 @@ class App:
             self.save.close()
             raise RuntimeError('Tk cannot render Cyrillic. Use Python with Unicode fonts and Tk 8.6+ (for example system Python).')
         root.title('TF2 Offline Casual · 0.1 alpha')
-        root.geometry('920x650')
-        root.minsize(760, 540)
+        root.geometry('1000x650')
+        root.minsize(820, 600)
         style = ttk.Style()
         style.theme_use('clam')
         style.configure('TFrame', background='#ede6d8')
@@ -35,14 +34,9 @@ class App:
         style.configure('TButton', padding=8)
         shell = ttk.Frame(root, padding=22); shell.pack(fill='both', expand=True)
         ttk.Label(shell, text='OFFLINE CASUAL', style='Title.TLabel').pack(anchor='w')
-        ttk.Label(shell, text='Локальные матчи TF2 · NavBot · независимый профиль').pack(anchor='w', pady=(4, 16))
-        self.balance = tk.StringVar()
-        ttk.Label(shell, textvariable=self.balance).pack(anchor='w', pady=(0, 10))
-        tabs = ttk.Notebook(shell); tabs.pack(fill='both', expand=True)
-        self.playtab = ttk.Frame(tabs, padding=18); tabs.add(self.playtab, text='Играть')
-        self.inventorytab = ttk.Frame(tabs, padding=18); tabs.add(self.inventorytab, text='Инвентарь')
-        self.storetab = ttk.Frame(tabs, padding=18); tabs.add(self.storetab, text='Mann Co. Local')
-        self.statstab = ttk.Frame(tabs, padding=18); tabs.add(self.statstab, text='Статистика и сохранения')
+        ttk.Label(shell, text='Запуск и настройка локального матча TF2').pack(anchor='w', pady=(4, 16))
+        self.playtab = ttk.Frame(shell, padding=8)
+        self.playtab.pack(fill='both', expand=True)
         prefs = self.save.get('launcher', {})
         self.server = tk.StringVar(value=prefs.get('server', ''))
         self.tf2 = tk.StringVar(value=prefs.get('tf2', ''))
@@ -53,58 +47,40 @@ class App:
         self.warmup = tk.StringVar(value='0')
         self.minimum = tk.StringVar(value=str(prefs.get('minimum', 6)))
         self.maximum = tk.StringVar(value=str(prefs.get('maximum', 18)))
-        self.status = tk.StringVar(value='Укажите отдельный dedicated server TF2 (app 232250).')
+        self.status = tk.StringVar(value='Шаг 1: выберите папку отдельного сервера и папку обычной TF2 в двух полях выше.')
         self._play()
-        self.inventory = tk.Listbox(self.inventorytab, font=('DejaVu Sans', 10), background='#faf7f0')
-        self.inventory.pack(fill='both', expand=True)
-        ttk.Label(self.inventorytab, text='Косметика магазина пока существует только в локальном сохранении.\nОружие в матче: меню !oc, нужен мост Randomizer.').pack(anchor='w', pady=10)
-        self._store()
-        self.stats = tk.Text(self.statstab, height=12, wrap='word'); self.stats.pack(fill='both', expand=True)
-        bar = ttk.Frame(self.statstab); bar.pack(fill='x', pady=10)
-        ttk.Button(bar, text='Резервная копия SQLite', command=lambda: self.safe(self.backup)).pack(side='left')
-        ttk.Button(bar, text='Экспорт JSON', command=lambda: self.safe(self.export)).pack(side='left', padx=8)
         root.protocol('WM_DELETE_WINDOW', self.close)
-        self.refresh()
         root.after(1000, self.poll)
 
     def _play(self):
         panel = self.playtab
         panel.columnconfigure(1, weight=1)
-        for row, label, variable in ((0, 'Dedicated server', self.server), (1, 'TF2 client', self.tf2)):
+        for row, label, variable in ((0, 'Сервер TF2 (app 232250)', self.server), (2, 'Клиент TF2 (app 440)', self.tf2)):
             ttk.Label(panel, text=label).grid(row=row, column=0, sticky='w', pady=5)
             ttk.Entry(panel, textvariable=variable).grid(row=row, column=1, sticky='ew', padx=10)
             ttk.Button(panel, text='Обзор…', command=lambda v=variable: self.browse(v)).grid(row=row, column=2)
-        ttk.Label(panel, text='Карта').grid(row=2, column=0, sticky='w', pady=10)
+        ttk.Label(panel, text='Папка отдельного сервера: рядом должны лежать srcds_run и tf.', wraplength=850).grid(row=1, column=0, columnspan=3, sticky='w', pady=(2, 12))
+        ttk.Label(panel, text='Папка обычной Steam-игры: Team Fortress 2. Например, ~/.local/share/Steam/steamapps/common/Team Fortress 2', wraplength=850).grid(row=3, column=0, columnspan=3, sticky='w', pady=(2, 12))
+        ttk.Label(panel, text='Карта').grid(row=4, column=0, sticky='w', pady=10)
         self.mapbox = ttk.Combobox(panel, textvariable=self.map)
-        self.mapbox.grid(row=2, column=1, sticky='ew', padx=10)
-        ttk.Button(panel, text='Найти карты', command=lambda: self.safe(self.load_maps)).grid(row=2, column=2)
-        ttk.Label(panel, text='Производительность').grid(row=3, column=0, sticky='w', pady=5)
-        ttk.Combobox(panel, textvariable=self.performance, values=['low', 'balanced', 'high'], state='readonly').grid(row=3, column=1, sticky='w', padx=10)
-        limits = ttk.Frame(panel); limits.grid(row=4, column=0, columnspan=3, sticky='w', pady=10)
+        self.mapbox.grid(row=4, column=1, sticky='ew', padx=10)
+        ttk.Button(panel, text='Найти карты', command=lambda: self.safe(self.load_maps)).grid(row=4, column=2)
+        ttk.Label(panel, text='Производительность').grid(row=5, column=0, sticky='w', pady=5)
+        ttk.Combobox(panel, textvariable=self.performance, values=['low', 'balanced', 'high'], state='readonly').grid(row=5, column=1, sticky='w', padx=10)
+        limits = ttk.Frame(panel); limits.grid(row=6, column=0, columnspan=3, sticky='w', pady=10)
         for label, variable in [('Участники от', self.minimum), ('до', self.maximum), ('Прогрев, сек.', self.warmup)]:
             ttk.Label(limits, text=label).pack(side='left', padx=(0, 8))
             ttk.Entry(limits, width=5, textvariable=variable).pack(side='left', padx=(0, 15))
-        ttk.Checkbutton(panel, text='Оружие через установленный Randomizer + TF Econ Data', variable=self.weapons).grid(row=5, column=0, columnspan=3, sticky='w')
-        ttk.Checkbutton(panel, text='Создать недостающую навигацию (сервер может надолго зависнуть)', variable=self.generate).grid(row=6, column=0, columnspan=3, sticky='w')
-        actions = ttk.Frame(panel); actions.grid(row=7, column=0, columnspan=3, sticky='w', pady=14)
+        ttk.Checkbutton(panel, text='Оружие через установленный Randomizer + TF Econ Data', variable=self.weapons).grid(row=7, column=0, columnspan=3, sticky='w')
+        ttk.Checkbutton(panel, text='Создать недостающую навигацию (сервер может надолго зависнуть)', variable=self.generate).grid(row=8, column=0, columnspan=3, sticky='w')
+        actions = ttk.Frame(panel); actions.grid(row=9, column=0, columnspan=3, sticky='w', pady=14)
+        ttk.Button(actions, text='Проверить папку', command=lambda: self.safe(self.check_paths)).pack(side='left', padx=(0, 8))
         ttk.Button(actions, text='Установить менеджер', command=lambda: self.safe(self.do_install)).pack(side='left')
-        ttk.Button(actions, text='Offline Casual', command=lambda: self.safe(self.play)).pack(side='left', padx=8)
+        ttk.Button(actions, text='Запустить TF2', command=lambda: self.safe(self.play)).pack(side='left', padx=8)
         ttk.Button(actions, text='Остановить сервер', command=self.stop).pack(side='left')
-        ttk.Button(panel, text='Найти TF2 и импортировать доступные настройки', command=lambda: self.safe(self.do_import)).grid(row=8, column=0, columnspan=3, sticky='w')
-        ttk.Label(panel, textvariable=self.status, wraplength=770).grid(row=9, column=0, columnspan=3, sticky='w', pady=12)
-
-    def _store(self):
-        ttk.Label(self.storetab, text='Только виртуальная валюта. Денежной стоимости и связи со Steam нет.', wraplength=750).pack(anchor='w', pady=(0, 16))
-        for item, info in self.save.config['products'].items():
-            row = ttk.Frame(self.storetab); row.pack(fill='x', pady=5)
-            ttk.Label(row, text=f'{info["name"]} — {info["price"]} монет').pack(side='left')
-            ttk.Button(row, text='Купить', command=lambda i=item: self.safe(lambda: (self.save.buy(i), self.refresh()))).pack(side='right')
-        ttk.Button(self.storetab, text='Открыть локальный кейс', command=lambda: self.safe(self.unbox)).pack(anchor='w', pady=20)
-        table = self.save.config['case_table']
-        total = sum(e['weight'] for e in table)
-        qualities = {e['quality'] for e in table}
-        odds = ', '.join(f'{q} {sum(e["weight"] for e in table if e["quality"] == q)/total:.1%}' for q in sorted(qualities))
-        ttk.Label(self.storetab, text=f'Настройки проекта: {odds}.\nЭто не официальные вероятности TF2. Эффекты пока отображаются записью в инвентаре.', wraplength=750).pack(anchor='w')
+        ttk.Button(panel, text='Найти TF2 и импортировать доступные настройки', command=lambda: self.safe(self.do_import)).grid(row=10, column=0, columnspan=3, sticky='w')
+        ttk.Label(panel, text='Штатный рюкзак и магазин TF2 ещё не подключены к локальному профилю.', wraplength=850).grid(row=11, column=0, columnspan=3, sticky='w', pady=(12, 0))
+        ttk.Label(panel, textvariable=self.status, wraplength=850).grid(row=12, column=0, columnspan=3, sticky='w', pady=12)
 
     def safe(self, callback):
         try: callback()
@@ -122,13 +98,13 @@ class App:
             'minimum': int(self.minimum.get()), 'maximum': int(self.maximum.get())})
 
     def load_maps(self):
-        names = [m['name'] for m in maps(Path(self.server.get()))]
+        names = [m['name'] for m in maps(self.selected_server())]
         self.mapbox['values'] = names
         self.status.set(f'Найдено карт: {len(names)}. Игровая совместимость пока не проверена.')
 
     def do_install(self):
         if self.process: raise ValueError('Остановите сервер перед установкой')
-        install(Path(self.server.get()), self.save, Path(self.tf2.get()) if self.tf2.get() else None)
+        install(self.selected_server(), self.save, Path(self.tf2.get()).expanduser() if self.tf2.get() else None)
         self.remember()
         self.status.set('Менеджер установлен. Metamod, SourceMod и NavBot должны быть установлены отдельно.')
 
@@ -136,11 +112,16 @@ class App:
         if self.process: raise ValueError('Сервер уже запущен')
         warmup = int(self.warmup.get())
         if not 0 <= warmup <= 180: raise ValueError('Прогрев: 0..180 секунд')
-        settings = plan(Path(self.server.get()), self.map.get(), self.performance.get(), int(self.minimum.get()), int(self.maximum.get()))
+        server = self.selected_server()
+        if not self.tf2.get().strip():
+            raise ValueError('Укажите путь во втором поле «Клиент TF2 (app 440)», чтобы лаунчер запустил игру.')
+        client = client_executable(Path(self.tf2.get())).parent
+        self.tf2.set(str(client))
+        settings = plan(server, self.map.get(), self.performance.get(), int(self.minimum.get()), int(self.maximum.get()))
         settings.update(weapons=int(self.weapons.get()), auto_generate=int(self.generate.get()))
-        self.process, self.lock = launch(Path(self.server.get()), settings, self.state)
-        self.active_server = Path(self.server.get())
-        self.active_tf2 = self.tf2.get()
+        self.process, self.lock = launch(server, settings, self.state)
+        self.active_server = server
+        self.active_tf2 = str(client)
         self.active_session = settings['session']
         self.active_warmup = warmup
         self.ready_at, self.connected = None, False
@@ -179,19 +160,20 @@ class App:
             except Exception as error:
                 logging.exception('Session polling failed')
                 self.status.set(str(error))
-        self.refresh()
         self.root.after(1000, self.poll)
 
-    def refresh(self):
-        summary = self.save.summary()
-        self.balance.set(f'Локальный уровень {summary["level"]}  ·  XP {summary["xp"]}  ·  монеты {summary["coins"]}')
-        self.inventory.delete(0, 'end')
-        for item in summary['inventory']:
-            self.inventory.insert('end', f'#{item["id"]}  {item["item"]} · {item["quality"]} · {item["effect"] or "—"}')
-        self.stats.delete('1.0', 'end')
-        self.stats.insert('end', json.dumps({'profile': {k:v for k,v in summary.items() if k!='inventory'},
-            'local_import': self.save.get('local_import', 'Импорт ещё не выполнялся'),
-            'bot_pool_size': len(self.save.pool())}, ensure_ascii=False, indent=2))
+    def selected_server(self):
+        if not self.server.get().strip():
+            raise ValueError('Не выбран сервер. Укажите путь в первом поле «Сервер TF2 (app 232250)» или нажмите «Обзор…» рядом с ним. Нужен отдельный dedicated server, установленный через SteamCMD.')
+        root = check_server(Path(self.server.get()), Path(self.tf2.get()).expanduser() if self.tf2.get() else None)
+        self.server.set(str(root))
+        return root
+
+    def check_paths(self):
+        root = self.selected_server()
+        if self.tf2.get().strip():
+            self.tf2.set(str(client_executable(Path(self.tf2.get())).parent))
+        self.status.set(f'Сервер найден: {root}. Теперь можно установить менеджер. Metamod, SourceMod и NavBot устанавливаются в этот сервер отдельно.')
 
     def do_import(self):
         found = discover()
@@ -199,20 +181,8 @@ class App:
         if not self.tf2.get(): raise ValueError('TF2 не найдена автоматически; выберите каталог клиента')
         report = inspect_profile(Path(self.tf2.get()))
         self.save.put('local_import', report)
-        self.remember(); self.refresh()
+        self.remember()
         self.status.set('Импортированы доступные числовые настройки. Steam-инвентарь, ранг и комплекты недоступны; создан независимый профиль.')
-
-    def unbox(self):
-        entry = self.save.open_case(); self.refresh()
-        messagebox.showinfo('Локальный предмет', f'{entry["quality"]}: {entry["item"]}\nЭффект: {entry["effect"] or "нет"}', parent=self.root)
-
-    def backup(self):
-        filename = filedialog.asksaveasfilename(defaultextension='.sqlite3', parent=self.root)
-        if filename: self.save.backup(Path(filename))
-
-    def export(self):
-        filename = filedialog.asksaveasfilename(defaultextension='.json', parent=self.root)
-        if filename: self.save.export(Path(filename))
 
     def close(self):
         if self.process and self.process.poll() is None:

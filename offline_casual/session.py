@@ -27,6 +27,7 @@ def valid_map(name):
 
 
 def maps(server: Path):
+    server = check_server(server)
     return [{'name': p.stem, 'mode_hint': MODES.get(p.stem.split('_')[0], 'unknown'),
              'verification': 'untested'} for p in sorted((Path(server)/'tf/maps').glob('*.bsp'))
             if MAP_NAME.fullmatch(p.stem)]
@@ -37,16 +38,28 @@ def server_executable(root: Path):
     for name in names:
         if (root/name).is_file():
             return root/name
-    raise ValueError('Dedicated server executable not found; install TF2 server app 232250 separately')
+    raise ValueError(f'В каталоге {root} не найден srcds_run / srcds_linux64 (Windows: srcds.exe). Установите отдельный TF2 dedicated server, app 232250, через SteamCMD; одной папки tf недостаточно.')
 
 
 def check_server(root: Path, tf2: Path | None = None):
-    root = Path(root).resolve()
+    root = Path(root).expanduser().resolve()
+    # A file chooser may point at srcds_run or the server's tf subfolder.
+    if root.is_file() and root.name in ('srcds_run', 'srcds_linux64', 'srcds_win64.exe', 'srcds.exe'):
+        root = root.parent
+    elif root.name == 'tf' and root.is_dir():
+        root = root.parent
     if not (root/'tf').is_dir():
-        raise ValueError('The server must contain a tf directory')
+        raise ValueError(
+            f'Не найден отдельный сервер TF2 в каталоге:\n{root}\n'
+            'Выберите корень dedicated server (app 232250), где рядом находятся\n'
+            'папка tf и srcds_run / srcds_linux64 (Windows: srcds.exe).\n'
+            'Если установлен только клиент Steam TF2, сервер нужно установить\n'
+            'отдельно через SteamCMD. Создание пустой папки tf не заменяет установку.\n'
+            'Инструкция: docs/INSTALL.ru.md'
+        )
     # Client executables and manifest identify an ordinary TF2 installation.
     if any((root/name).exists() for name in ('tf_win64.exe', 'tf.exe', 'tf_linux64')):
-        raise ValueError('Refusing to install into an ordinary TF2 client directory')
+        raise ValueError('Выбран обычный клиент TF2 (app 440). Укажите отдельный dedicated server (app 232250); плагины в клиент не устанавливаются.')
     client_manifest = root.parent.parent/'appmanifest_440.acf'
     if client_manifest.exists():
         try:
@@ -56,7 +69,9 @@ def check_server(root: Path, tf2: Path | None = None):
         if (root.parent/client_folder).resolve() == root:
             raise ValueError('This directory belongs to Steam app 440')
     if tf2:
-        tf2 = Path(tf2).resolve()
+        tf2 = Path(tf2).expanduser().resolve()
+        if (tf2.name == 'tf' and tf2.is_dir()) or (tf2.is_file() and tf2.name in ('tf_win64.exe', 'tf_linux64', 'tf.exe')):
+            tf2 = tf2.parent
         if root == tf2 or root.is_relative_to(tf2) or tf2.is_relative_to(root):
             raise ValueError('Server and TF2 client must be separate directory trees')
     server_executable(root)
@@ -183,14 +198,23 @@ def launch(root: Path, settings: dict, state: Path):
 
 
 def connect_client(tf2: Path):
-    tf2 = Path(tf2).resolve()
+    exe = client_executable(tf2)
+    return subprocess.Popen([str(exe), '-steam', '-insecure', '-novid',
+                             '+connect', '127.0.0.1:27015'], cwd=exe.parent)
+
+
+def client_executable(tf2: Path):
+    tf2 = Path(tf2).expanduser().resolve()
+    if tf2.is_file() and tf2.name in ('tf_win64.exe', 'tf_linux64'):
+        tf2 = tf2.parent
+    elif tf2.name == 'tf' and tf2.is_dir():
+        tf2 = tf2.parent
     names = ('tf_win64.exe',) if os.name == 'nt' else ('tf_linux64',)
     for name in names:
         exe = tf2/name
         if exe.is_file():
-            return subprocess.Popen([str(exe), '-steam', '-insecure', '-novid',
-                                     '+connect', '127.0.0.1:27015'], cwd=tf2)
-    raise ValueError('64-bit TF2 client executable not found')
+            return exe
+    raise ValueError(f'В папке клиента {tf2} не найден {names[0]}. Во втором поле выберите корень обычной Steam-игры Team Fortress 2.')
 
 
 def clear_lock(lock):
