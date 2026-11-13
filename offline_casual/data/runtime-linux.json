@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "platform": "linux-x86_64",
+  "server_app": 232250,
+  "steamcmd": {
+    "name": "steamcmd",
+    "version": "bootstrap-2026-11-13",
+    "url": "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz",
+    "sha256": "cebf0046bfd08cf45da6bc094ae47aa39ebf4155e5ede41373b579b8f1071e7c"
+  },
+  "addons": [
+    {
+      "name": "metamod",
+      "version": "1.12.0-git1229",
+      "url": "https://mms.alliedmods.net/mmsdrop/1.12/mmsource-1.12.0-git1229-linux.tar.gz",
+      "sha256": "df2f8723741d90aea730e06103e57844bac970225be9fd4137ed1d2b753bedb2"
+    },
+    {
+      "name": "sourcemod",
+      "version": "1.13.0-git7492",
+      "url": "https://sm.alliedmods.net/smdrop/1.13/sourcemod-1.13.0-git7492-linux.tar.gz",
+      "sha256": "ba520dc30e580f2ee697fb25d94412a92d516abd685c62b9a04ff140c58ef1b5"
+    },
+    {
+      "name": "navbot",
+      "version": "0.1.2-pr2-sm-dev",
+      "url": "https://github.com/caxanga334/NavBot/releases/download/0.1.2-pr2/navbot-linux-sm-dev-0.1.2-pr2.tar.gz",
+      "sha256": "caf1f0fcfa8cd1485bbeaceaa2c453a9122db1c9237d026c3fd5e0c9c4393841"
+    }
+  ]
+}

@@ -56,12 +56,13 @@ def diagnose_gui():
     return report
 
 
-def run_gui(state):
+def run_gui(state, auto_play=False):
     tk = load_tk()
     # Keep application import failures visible; they are not missing Tk libraries.
     app = import_module('.gui', package=__package__)
     try:
-        app.run(state)
+        if auto_play: app.run(state, auto_play=True)
+        else: app.run(state)
     except tk.TclError as error:
         raise GuiUnavailable(
             f'Tk загрузился, но графический интерфейс не смог запуститься: {error}\n'

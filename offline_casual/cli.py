@@ -16,7 +16,11 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('discover')
     sub.add_parser('profile')
-    sub.add_parser('gui')
+    gui = sub.add_parser('gui')
+    gui.add_argument('--auto-play', action='store_true', help='Prepare the server and start automatically using saved settings')
+    prepare = sub.add_parser('prepare', help='Automatically prepare the local server and required addons')
+    prepare.add_argument('--server', type=Path)
+    prepare.add_argument('--tf2', type=Path)
     sub.add_parser('diagnose-gui', help='Check Python/Tk libraries without opening a window')
     support = sub.add_parser('support-report', help='Read only version/addon metadata; no cfg or binaries')
     support.add_argument('--tf2', type=Path)
@@ -54,7 +58,8 @@ def main(argv=None):
     if args.command == 'gui':
         from .gui_runtime import GuiUnavailable, run_gui
         try:
-            run_gui(args.state)
+            if args.auto_play: run_gui(args.state, auto_play=True)
+            else: run_gui(args.state)
         except GuiUnavailable as error:
             logging.error('%s', error)
             parser.exit(2, f'{error}\n')
@@ -68,7 +73,10 @@ def main(argv=None):
         return
     save = Save(args.state/'profile.sqlite3')
     try:
-        if args.command == 'support-report':
+        if args.command == 'prepare':
+            from .setup_runtime import prepare_server
+            result = str(prepare_server(args.server, args.state, args.tf2, notify=lambda m: print(m, flush=True)))
+        elif args.command == 'support-report':
             from .support import support_report
             result = support_report(args.tf2, args.server)
             args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -124,7 +132,7 @@ def main(argv=None):
             result = {'server_exit': process.returncode}
         else: raise ValueError('Unknown command')
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    except (ValueError, OSError, KeyError) as error:
+    except (ValueError, OSError, KeyError, RuntimeError) as error:
         logging.exception('Operation failed')
         parser.exit(2, f'{error}\n')
     finally:

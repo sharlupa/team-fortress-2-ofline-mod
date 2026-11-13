@@ -63,6 +63,11 @@ public float AuditCost(Address to, Address from, Address ladder, Address offmesh
 public Action AuditNavigation(Handle timer)
 {
     if (!g_Enabled || !NavBotNavMesh.IsLoaded()) return Plugin_Stop;
+    if (GetFeatureStatus(FeatureType_Native, "NavBotNavMesh.ComputeTravelDistance") != FeatureStatus_Available ||
+        GetFeatureStatus(FeatureType_Native, "NavBotNavArea.GetCostSoFar") != FeatureStatus_Available) {
+        LogMessage("OC preliminary connectivity audit unavailable in this NavBot build; no map verification is claimed.");
+        return Plugin_Stop;
+    }
     int spawn = FindEntityByClassname(-1, "info_player_teamspawn");
     if (spawn < 0) { LogError("OC audit: no spawn"); return Plugin_Stop; }
     float origin[3]; GetEntPropVector(spawn, Prop_Data, "m_vecAbsOrigin", origin);

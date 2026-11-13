@@ -1,6 +1,6 @@
 {
-  "compiler_sha256": "de470a71c9fdbecb20ce045b15e8cf3c55aac1ca2f7044ae544262cc0f651b87",
-  "plugin_sha256": "248f77d5c29a60f0a22e67aa9f829127212eae7dfe4519e12ecf396efcf35b82",
+  "compiler_sha256": "053d41e0178004dace966c429195c9771d3a522bcc134e5317d08ea38f895462",
+  "plugin_sha256": "cba363aec00a77dd574b46366afa5d9564e92de34611bd8077a0ddc0ca387aa3",
   "command": [
     "spcomp64",
     "sourcemod/scripting/offline_casual.sp",

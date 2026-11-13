@@ -4,6 +4,7 @@
 
 ```mermaid
 flowchart LR
+  U -->|первая установка: HTTPS / SteamCMD| P[Закреплённые MM / SM 1.13 / NavBot / app 232250]
   U[Python / Tk launcher] -->|cfg / process argv| S[Отдельный TF2 dedicated server]
   U --> DB[(Независимый SQLite)]
   S --> M[SourceMod Casual Manager]
@@ -22,12 +23,14 @@ offline_casual/
   cli.py                 команды установки, запуска, импорт, экономика
   gui.py                 отдельный локальный интерфейс Tk
   session.py             validation, manifest, launch, process lifecycle
+  setup_runtime.py       отдельный сервер: SteamCMD, пакеты, retry, cancel
   discovery.py           чтение Steam libraries / безопасный cfg import
   profiles.py            persistent bot pool, archetypes, NavBot difficulty
   catalog.py             адаптация закреплённого списка оружия
   keyvalues.py           строгий ограниченный reader/writer cfg
   storage.py             SQLite, transactions, idempotent rewards, backup
   data/economy.json      локальные цены и веса, не официальные odds
+  data/runtime-linux.json версии, HTTPS URL и SHA256 Linux пакетов
 sourcemod/scripting/
   offline_casual.sp       жизненный цикл, population, identities, menus
   include/offline_casual/
@@ -52,7 +55,7 @@ work/                    журналы, пользовательские сох
 
 **Perception → дополнительные решения:** `GetPrimaryKnownThreatIndex(sensor, true)` и `IsAbleToSeeEntity(sensor, ally, true)`. Отступление к Medic / сопровождение Engineer — краткие plugin commands с cooldown 6–12 секунд. Они не передают неизвестных противников и не вмешиваются в прицеливание. Значения `style` и `cosmetic_theme` в SQLite пока metadata; не выдаются за реализованные отдельные поведения/outfits.
 
-**Навигация:** `NavBotNavMesh.IsLoaded/Generate/GetNearestNavArea/ComputeTravelDistance`, forwards stuck и compute-failure. Проверка связности выполняется от одного spawn к не более 32 найденным целям; cost не учитывает всю физику класса, team restrictions и логику stages. Результат никогда не переводит карту в `verified`.
+**Навигация:** `NavBotNavMesh.IsLoaded/Generate/GetNearestNavArea`, forwards stuck и compute-failure. При наличии более нового `ComputeTravelDistance` и `GetCostSoFar` проверка связности выполняется от одного spawn к не более 32 найденным целям; cost не учитывает всю физику класса, team restrictions и логику stages. В закреплённом release этих двух диагностических natives нет, проверка пропускается с сообщением. Результат никогда не переводит карту в `verified`.
 
 **Loadouts:** базовый код не имеет зависимости от TF2Items native. Optional TF Econ Data natives помечены optional и проверяются через `GetFeatureStatus`. Мост в Randomizer использует реальные документированные `sm_rndsetweapon` и `sm_rndsetslotweapon`; команды формируются только из int userid и проверенного списка числовых defindex, без пользовательской строки консоли. Выдача ботам не применяется, если текущий класс отличается от профиля. Навыки handling конкретного оружия остаются в NavBot; наличие совместимого набора ещё не доказывает качественное поведение.
 

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--scripting', type=Path, required=True,
-                        help='SourceMod 1.12 scripting directory containing spcomp64 and include/')
+                        help='SourceMod 1.13 scripting directory containing spcomp64 and include/')
     args = parser.parse_args()
     compiler = args.scripting/('spcomp64.exe' if (args.scripting/'spcomp64.exe').exists() else 'spcomp64')
     if not compiler.exists():

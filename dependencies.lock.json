@@ -1,9 +1,9 @@
 {
   "researched_at": "2026-11-13",
   "sourcemod_toolchain": {
-    "version": "1.12.0-git7260",
-    "url": "https://sm.alliedmods.net/smdrop/1.12/sourcemod-1.12.0-git7260-linux.tar.gz",
-    "sha256": "b01719e6143bc7d5bb63aae8086d031574da6ef838f041ba4b8ab72c8c75b888"
+    "version": "1.13.0-git7492",
+    "url": "https://sm.alliedmods.net/smdrop/1.13/sourcemod-1.13.0-git7492-linux.tar.gz",
+    "sha256": "ba520dc30e580f2ee697fb25d94412a92d516abd685c62b9a04ff140c58ef1b5"
   },
   "navbot": {
     "repository": "https://github.com/caxanga334/NavBot",
@@ -27,7 +27,7 @@
     "tf2_client": "Steam app 440, installed and initialized before offline use",
     "tf2_server": "Steam app 232250, separate installation; exact build NOT tested here",
     "metamod": "compatible x64 build, see NavBot INSTALL.md",
-    "sourcemod": "1.12 matching the installed NavBot binary ABI",
+    "sourcemod": "1.13.0-git7492 with int64 address support; automatic Linux packages in offline_casual/data/runtime-linux.json",
     "warning": "This lock pins source/toolchain inputs, not a certified TF2/extension binary combination."
   }
 }

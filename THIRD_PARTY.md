@@ -18,4 +18,11 @@ Upstream repositories and source for the matching native dependencies:
 
 NavBot, Randomizer and TF Econ Data native/runtime components are installed separately, not redistributed in the package. GPL obligations apply to redistribution of derived plugins and modifications; distribute source and applicable notices with the binary. Included `build/offline_casual.smx` is accompanied by its complete SourcePawn source and used third-party headers. SourceMod SDK headers/compiler are fetched separately from the official SourceMod distribution using the lock file.
 
+Linux automatic setup downloads unmodified official runtime distributions directly from their publishers. URLs, versions and SHA256 are pinned in `offline_casual/data/runtime-linux.json`; archives and game files are not committed or bundled. The pinned runtime NavBot release differs from the newer vendored API headers: newer diagnostic natives are optional. Matching upstream sources/licenses:
+
+- [NavBot 0.1.2-pr2](https://github.com/caxanga334/NavBot/tree/0.1.2-pr2), [GPLv3](https://github.com/caxanga334/NavBot/blob/0.1.2-pr2/LICENSE).
+- [SourceMod source](https://github.com/alliedmodders/sourcemod), [license and exceptions](https://www.sourcemod.net/license.php); runtime/compiler 1.13.0-git7492 from official AlliedModders downloads.
+- [Metamod:Source](https://github.com/alliedmodders/metamod-source), [license](https://github.com/alliedmodders/metamod-source/blob/master/LICENSE.txt); runtime 1.12.0-git1229 from official AlliedModders downloads.
+- [Valve SteamCMD](https://developer.valvesoftware.com/wiki/SteamCMD) bootstrap is downloaded from Valve CDN; it self-updates under Valve's terms. TF2 dedicated app 232250 is obtained using SteamCMD anonymous access, not redistributed by this repository.
+
 Valve Source SDK, RCBot2, EBOTS and TF2 Bot Overhaul were researched but their implementations were not incorporated. In particular, no Valve SDK code has been relicensed as GPL and no project with unknown terms has been copied. This project does not assert that Valve's Source SDK non-commercial license and GPL/AGPL can simply be merged into one codebase.

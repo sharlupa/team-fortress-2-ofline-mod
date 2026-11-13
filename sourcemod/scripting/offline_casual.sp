@@ -2,6 +2,9 @@
 #pragma semicolon 1
 #pragma newdecls required
 #include <sourcemod>
+#if SOURCEMOD_V_MAJOR == 1 && SOURCEMOD_V_MINOR < 13
+ #error SourceMod 1.13 is required for NavBot int64 address natives on x86-64.
+#endif
 #include <sdktools>
 #include <tf2_stocks>
 #include <navbot>
@@ -35,6 +38,10 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
     MarkNativeAsOptional("TF2Econ_IsValidItemDefinition");
     MarkNativeAsOptional("TF2Econ_GetItemLoadoutSlot");
+    // These diagnostics were added after the pinned NavBot release. They are
+    // optional; missing diagnostics must not stop the actual bot manager.
+    MarkNativeAsOptional("NavBotNavMesh.ComputeTravelDistance");
+    MarkNativeAsOptional("NavBotNavArea.GetCostSoFar");
     return APLRes_Success;
 }
 
