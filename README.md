@@ -30,7 +30,9 @@ python3 -m offline_casual unbox
 python3 -m offline_casual gui
 ```
 
-На Windows используйте `py -3` вместо `python3`. GUI требует Tk с поддержкой Unicode. На Linux при отсутствии Tk установите пакет `python3-tk` средствами своей ОС. В проверенной среде графический тест выполнялся системным `/usr/bin/python3` с Tk 8.6; встроенный Python с Tk 9 без Unicode-шрифтов непригоден для русских надписей и выдаёт понятную ошибку.
+На Windows используйте `py -3` вместо `python3`. GUI требует системные Tcl/Tk и шрифты с поддержкой Unicode. Пакеты Linux: Arch — `tk`, Debian/Ubuntu — `python3-tk`, Fedora — `python3-tkinter`. В Bedrock Linux устанавливайте Tk в ту же stratum, что и используемый Python (`brl which python3`), затем запускайте через `strat`; подробнее в [инструкции](docs/INSTALL.ru.md#системная-зависимость-лаунчера-tk). `pip install tkinter` не устанавливает эти библиотеки.
+
+Проверка без открытия окна: `python3 -m offline_casual diagnose-gui`. Она показывает исполняемый файл Python, результат загрузки Tk и stratum при наличии `brl`. Если библиотека отсутствует, команда завершается с кодом 2 и подсказкой; остальные CLI-команды продолжают работать без Tk. В проверенной среде графический тест выполнялся системным `/usr/bin/python3` с Tk 8.6; встроенный Python с Tk 9 без Unicode-шрифтов непригоден для русских надписей и выдаёт понятную ошибку.
 
 Все сохранения по умолчанию находятся в `work/user-data`. Другой каталог: `python3 -m offline_casual --state /path/to/local-save profile`. Используйте один и тот же `--state` для всех команд.
 

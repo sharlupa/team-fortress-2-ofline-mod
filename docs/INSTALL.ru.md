@@ -1,5 +1,44 @@
 # Установка и первый матч
 
+## Системная зависимость лаунчера: Tk
+
+Для CLI не нужен Tk. Для графического интерфейса нужны модуль `_tkinter`, совместимые системные Tcl/Tk и доступный графический сеанс. Ошибка `ImportError: libtk8.6.so: cannot open shared object file` означает, что загрузчик Python не нашёл требуемую библиотеку Tk; обновление исходников проекта само её не установит.
+
+Проверьте используемый интерпретатор и загрузку библиотек:
+
+```bash
+python3 -m offline_casual diagnose-gui
+python3 -c 'import sys; print(sys.executable)'
+python3 -c 'import tkinter; print(tkinter.TkVersion)'
+```
+
+Команда `diagnose-gui` не открывает окно и не утверждает, что дисплей/шрифты доступны. На системах без Tk она возвращает код 2 с диагностикой; остальные команды CLI работают без графических зависимостей.
+
+| Дистрибутив используемого Python | Установка средствами этого дистрибутива |
+|---|---|
+| Arch Linux | `sudo pacman -S tk` |
+| Debian/Ubuntu | `sudo apt install python3-tk` |
+| Fedora | `sudo dnf install python3-tkinter` |
+
+В **Bedrock Linux** библиотека, установленная в другой stratum, может быть недоступна этому Python. Сначала определите stratum:
+
+```bash
+brl which python3
+brl list
+```
+
+Если `brl which python3` показывает stratum с именем **arch**, используйте именно её:
+
+```bash
+sudo strat -r arch pacman -S tk
+strat -r arch python3 -c 'import tkinter; print(tkinter.TkVersion)'
+strat -r arch python3 -m offline_casual gui
+```
+
+`arch` здесь — пример имени stratum, а не автоматическое определение вашей системы. Для stratum Debian с именем `debian` команда установки будет `sudo strat -r debian apt install python3-tk`, а проверка/запуск — через `strat -r debian python3`. Выполняйте запуск из корня репозитория в своём пользовательском графическом сеансе; права администратора нужны только для установки системного пакета.
+
+Если библиотека установлена, а ошибка сохраняется, проверьте Python и пакет Tk внутри одной stratum. Для Python собственной сборки системный пакет `_tkinter` от другого интерпретатора может не подходить. Не исправляйте зависимость символической ссылкой между несовместимыми версиями `libtk`: требуется согласованная сборка Python/Tcl/Tk. Руководство по контекстам Bedrock: [официальные команды `brl which` и `strat`](https://bedrocklinux.org/0.7/commands.html).
+
 ## Подготовка один раз с интернетом
 
 1. Установите TF2 (app 440), запустите её обычным способом, убедитесь, что Steam может затем работать в Offline Mode.

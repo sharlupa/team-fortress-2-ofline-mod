@@ -17,6 +17,7 @@ def main(argv=None):
     sub.add_parser('discover')
     sub.add_parser('profile')
     sub.add_parser('gui')
+    sub.add_parser('diagnose-gui', help='Check Python/Tk libraries without opening a window')
     imp = sub.add_parser('import-local')
     imp.add_argument('tf2', type=Path)
     for command in ('install', 'uninstall', 'maps', 'play', 'ingest'):
@@ -44,8 +45,19 @@ def main(argv=None):
     logging.basicConfig(filename=args.state/'launcher.log', level=logging.INFO,
                         format='%(asctime)s %(levelname)s %(message)s')
     if args.command == 'gui':
-        from .gui import run
-        run(args.state)
+        from .gui_runtime import GuiUnavailable, run_gui
+        try:
+            run_gui(args.state)
+        except GuiUnavailable as error:
+            logging.error('%s', error)
+            parser.exit(2, f'{error}\n')
+        return
+    if args.command == 'diagnose-gui':
+        from .gui_runtime import diagnose_gui
+        report = diagnose_gui()
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if not report['tk_available']:
+            parser.exit(2)
         return
     save = Save(args.state/'profile.sqlite3')
     try:

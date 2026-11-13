@@ -6,7 +6,7 @@
 
 | Проверка | Результат |
 |---|---|
-| `python3 -m unittest discover -s tests -v` | 30 автоматических тестов: транзакции/конкуренция, сохранение пула, rewards и journal recovery, backup/export, read-only import, каталоги/установка, map input и loopback/insecure argv/readiness |
+| `python3 -m unittest discover -s tests -v` | 36 автоматических тестов: транзакции/конкуренция, сохранение пула, rewards и journal recovery, backup/export, read-only import, каталоги/установка, map input, loopback/insecure argv/readiness и отсутствие Tk/дисплея |
 | `scripts/build.py` с SourcePawn 1.12.0.7260 | `.smx` успешно скомпилирован с warnings-as-errors (`-E`); отчёт и SHA в `build/build-report.json` |
 | CLI profile → buy case/key → unbox → profile | Реальные операции SQLite, остаток 425 локальных монет, одна награда |
 | GUI smoke на Linux, системный Python + Tk 8.6 | Реальное окно; четыре вкладки, нажатия кнопок покупки/кейса, обновление баланса и инвентаря. Скриншот сохранён при проверке в `work/launcher.png` |
@@ -15,6 +15,8 @@
 | Карты, подклассы, CPU/FPS | **Не проверено** — нет игрового runtime. Значений FPS и процентов совместимости нет |
 
 Process test в Python использует явно помеченный fixture-executable, который выводит аргументы. Он проверяет supervision и ограничения запуска, а не работу настоящего srcds, плагина или ботов. `.bsp` fixture также не является игровой картой. Графическая проверка не подменяет игровой тест.
+
+Регрессия GUI воспроизводит `ImportError: libtk8.6.so` при импорте `_tkinter` в отдельном Python-процессе: `gui` выдаёт инструкцию и код 2 без traceback, `profile` остаётся работоспособным. Это проверка обработки отсутствующей библиотеки; установка Tk на машине пользователя и запуск под Python 3.14/Bedrock здесь не выполнялись.
 
 ## 12 критериев ТЗ
 
