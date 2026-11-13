@@ -8,6 +8,7 @@ import threading
 import time
 import tkinter as tk
 from pathlib import Path
+from types import SimpleNamespace
 from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 from unittest.mock import patch
@@ -77,6 +78,28 @@ def main():
             launch_match.assert_called_once_with(default_server(folder))
             assert threads[0] != threading.get_ident()
         assert app.save.summary() == before
+        # Actual poll/render/connect wiring, with explicit server-status fixtures.
+        app.process = SimpleNamespace(poll=lambda: None)
+        app.active_server, app.active_session = server, 'fixture-session'
+        app.active_tf2, app.active_warmup = str(client), 0
+        app.started_at = time.monotonic()
+        status = {'session': 'fixture-session', 'nav_loaded': '0', 'auto_generate': '1',
+                  'nav_generation_requested': '1', 'nav_generation_seconds': '45',
+                  'target': '6', 'bots': '5'}
+        with patch('offline_casual.gui.read_status', return_value=status), patch('offline_casual.gui.connect_client') as connect:
+            app.poll()
+            assert 'Запрошено создание' in app.status.get()
+            assert '45 сек.' in app.status.get()
+            connect.assert_not_called()
+            status.update(auto_generate='0', nav_generation_requested='0')
+            app.poll()
+            assert 'выключено' in app.status.get()
+            assert 'Остановить' in app.status.get()
+            connect.assert_not_called()
+            status['nav_loaded'] = '1'
+            app.poll()
+            connect.assert_called_once_with(client)
+        app.process = None
         # The crash log can be inspected in the launcher without guessing paths.
         (folder/'server.log').write_text('Using default binary: ./srcds_linux\nFATAL ERROR: Could not load: replay_srv.so\n')
         next(w for w in buttons if w.cget('text') == 'Показать лог').invoke()
@@ -94,7 +117,7 @@ def main():
             args.screenshot.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(['import', '-window', str(root.winfo_id()), str(args.screenshot)], check=True)
         app.close()
-    print('PASS: worker preparation, launch callback, default server, path help, readable log window; existing inventory preserved')
+    print('PASS: worker preparation, nav request/disabled states, readiness-gated connection, readable logs; existing inventory preserved')
 
 
 if __name__ == '__main__': main()

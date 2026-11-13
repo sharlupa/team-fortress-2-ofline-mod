@@ -14,6 +14,7 @@ from .discovery import discover, inspect_profile
 from .session import maps, plan, launch, connect_client, clear_lock, terminate_server, client_executable
 from .cli import event_path, read_status, ready
 from .setup_runtime import SetupCancelled, default_server, prepare_server, validate_target
+from .navigation import navigation_message
 
 
 class App:
@@ -87,7 +88,7 @@ class App:
             ttk.Label(limits, text=label).pack(side='left', padx=(0, 8))
             ttk.Entry(limits, width=5, textvariable=variable).pack(side='left', padx=(0, 15))
         ttk.Checkbutton(panel, text='Оружие через установленный Randomizer + TF Econ Data', variable=self.weapons).grid(row=7, column=0, columnspan=3, sticky='w')
-        ttk.Checkbutton(panel, text='Создать недостающую навигацию (сервер может надолго зависнуть)', variable=self.generate).grid(row=8, column=0, columnspan=3, sticky='w')
+        ttk.Checkbutton(panel, text='Создавать недостающую навигацию автоматически (первый запуск дольше)', variable=self.generate).grid(row=8, column=0, columnspan=3, sticky='w')
         actions = ttk.Frame(panel); actions.grid(row=9, column=0, columnspan=3, sticky='w', pady=14)
         ttk.Button(actions, text='Проверить папку', command=lambda: self.safe(self.check_paths)).pack(side='left', padx=(0, 8))
         self.play_button = ttk.Button(actions, text='Играть', command=lambda: self.safe(self.play))
@@ -245,7 +246,7 @@ class App:
                                 self.connected = True
                         elif status.get('nav_loaded') == '1':
                             self.status.set(f'Навигация готова · участники подключаются: {status.get("bots", "0")} ботов; цель {status.get("target", "?")} участников.')
-                        else: self.status.set('Нет загруженной навигации. Включите генерацию или установите .smnav; см. документацию.')
+                        else: self.status.set(navigation_message(status, bool(self.start_options['auto_generate'])))
                     elif time.monotonic()-self.started_at > 180:
                         self.status.set(f'Сервер ещё не подтвердил загрузку менеджера. Проверьте {self.state / "server.log"} и SourceMod error logs; автоматическое подключение пока не выполнено.')
             except Exception as error:

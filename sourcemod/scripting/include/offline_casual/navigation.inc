@@ -3,9 +3,16 @@ int g_PathFailures, g_StuckEvents;
 
 void WriteStatus()
 {
+    bool loaded = NavBotNavMesh.IsLoaded();
+    if (loaded) g_Generating = false;
     KeyValues kv = new KeyValues("OfflineCasualStatus");
     kv.SetString("session", g_Session);
-    kv.SetNum("nav_loaded", NavBotNavMesh.IsLoaded());
+    kv.SetNum("nav_loaded", loaded);
+    kv.SetNum("auto_generate", g_AutoGenerate);
+    // A request is not proof of generation progress: NavBot's current public
+    // API has no IsGenerating or generation-failed forward.
+    kv.SetNum("nav_generation_requested", g_Generating);
+    kv.SetNum("nav_generation_seconds", g_Generating ? RoundToFloor(GetEngineTime() - g_GenerationRequestedAt) : 0);
     kv.SetNum("target", g_Target);
     kv.SetNum("bots", NavBotManager.GetNavBotCount());
     kv.SetNum("path_failures", g_PathFailures);
@@ -23,7 +30,9 @@ void StartGeneration()
 {
     if (!g_Enabled || !SafeServer() || g_Generating || NavBotNavMesh.IsLoaded()) return;
     g_Generating = true;
+    g_GenerationRequestedAt = GetEngineTime();
     LogMessage("OC nav generation requested; this may block the server, result is NOT certified map support");
+    WriteStatus(); // Publish the request before potentially expensive work.
     NavBotNavMesh.Generate();
 }
 

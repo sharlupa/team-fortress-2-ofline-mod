@@ -22,7 +22,8 @@ public Plugin myinfo = {
 char g_Names[POOL_MAX][64], g_Classes[POOL_MAX][24], g_Weapons[POOL_MAX][96], g_Archetypes[POOL_MAX][32];
 int g_Skills[POOL_MAX], g_Levels[POOL_MAX], g_Profile[MAXPLAYERS+1], g_Count;
 float g_Switch[POOL_MAX];
-bool g_Used[POOL_MAX], g_Enabled, g_Generating, g_UseWeapons;
+bool g_Used[POOL_MAX], g_Enabled, g_Generating, g_UseWeapons, g_AutoGenerate;
+float g_GenerationRequestedAt;
 int g_Min, g_Max, g_Target, g_Sequence, g_Heal[MAXPLAYERS+1];
 char g_Session[40], g_Events[PLATFORM_MAX_PATH], g_Status[PLATFORM_MAX_PATH];
 float g_NextPopulation;
@@ -70,6 +71,8 @@ public void OnMapStart()
 {
     g_Enabled = false;
     g_Generating = false;
+    g_AutoGenerate = false;
+    g_GenerationRequestedAt = 0.0;
     g_NextPopulation = 0.0;
     g_PathFailures = 0;
     g_StuckEvents = 0;
@@ -115,7 +118,7 @@ public void OnConfigsExecuted()
     g_UseWeapons = session.GetNum("weapons", 0) != 0;
     float interval = session.GetFloat("population_interval", 5.0);
     if (interval < 2.0) interval = 2.0;
-    bool generate = session.GetNum("auto_generate", 0) != 0;
+    g_AutoGenerate = session.GetNum("auto_generate", 0) != 0;
     delete session;
     LoadProfiles();
     // Map reloads can preserve fake clients. Recover their identities by the unique pool name.
@@ -134,11 +137,15 @@ public void OnConfigsExecuted()
     // This manager owns the quota. Native TFBots and external quota managers must be off.
     ConVar quota = FindConVar("tf_bot_quota");
     if (quota != null) quota.IntValue = 0;
+    // Preparation happens before the human connects. On engines exposing this
+    // setting, keep empty-server simulation ticking for nav generation/timers.
+    ConVar hibernate = FindConVar("sv_hibernate_when_empty");
+    if (hibernate != null) hibernate.BoolValue = false;
     if (g_UseWeapons) ConfigureRandomizer();
     g_Enabled = true;
     RecoverSequence();
     g_Timer = CreateTimer(interval, PopulationTick, _, TIMER_REPEAT|TIMER_FLAG_NO_MAPCHANGE);
-    if (!NavBotNavMesh.IsLoaded() && generate) StartGeneration();
+    if (!NavBotNavMesh.IsLoaded() && g_AutoGenerate) StartGeneration();
     else if (NavBotNavMesh.IsLoaded()) CreateTimer(2.0, AuditNavigation, _, TIMER_FLAG_NO_MAPCHANGE);
     WriteStatus();
     LogMessage("OC session=%s map=%s profiles=%d target=%d weapons=%d", g_Session, actual, g_Count, g_Target, g_UseWeapons);
