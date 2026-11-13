@@ -154,6 +154,7 @@ class SessionTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'POSIX process fixture, not a TF2 runtime test')
     def test_launch_binds_loopback_insecure_and_excludes_overlapping_sessions(self):
+        self.exe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nsleep .5\n')
         install(self.server, self.save, plugin=self.plugin)
         settings = plan(self.server, 'koth_viaduct')
         process, lock = launch(self.server, settings, self.root/'state')

@@ -16,11 +16,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from .keyvalues import parse
 from .session import SERVER_FILES, check_server, install, terminate_server
 from .storage import Save
+from .lifecycle import server_operation, assert_stopped
 
 LOCK_FILE = Path(__file__).parent/'data/runtime-linux.json'
 PROJECT = Path(__file__).resolve().parent.parent
@@ -72,8 +72,6 @@ def validate_target(server, client=None):
             raise SetupError('Сервер должен находиться отдельно от обычной TF2.')
     if any((server/name).exists() for name in ('tf_linux64', 'tf_win64.exe', 'tf.exe', 'Steam.exe', 'steam.sh', 'userdata')):
         raise SetupError('Установщик не будет записывать файлы в каталог клиента TF2 или Steam.')
-    if (server/'.offline-casual-running').exists():
-        raise SetupError('Остановите сервер перед его подготовкой.')
     if server.exists() and any(p.name != '.offline-casual-setup.lock' for p in server.iterdir()) and not (server/'.offline-casual-runtime.json').exists():
         try:
             check_server(server, client)
@@ -82,21 +80,6 @@ def validate_target(server, client=None):
             if not partial:
                 raise SetupError('Выбрана непустая папка, которая не является отдельным сервером TF2. Оставьте автоматический путь сервера.') from None
     return server
-
-
-@contextmanager
-def _setup_lock(server):
-    # Kernel locks are released after a crash, unlike stale mkdir-based locks.
-    import fcntl
-    with (server/'.offline-casual-setup.lock').open('a') as stream:
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SetupError('Подготовка этого сервера уже выполняется в другом процессе.') from None
-        try:
-            yield
-        finally:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def download_asset(asset, cache, notify, cancel=None):
@@ -335,7 +318,8 @@ def prepare_server(server, state, client=None, notify=None, cancel=None, *, lock
     lock = lock or json.loads(LOCK_FILE.read_text(encoding='utf-8'))
     signature = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()
     manifest = server/'.offline-casual-runtime.json'
-    with _setup_lock(server):
+    with server_operation(server):
+        if assert_stopped(server): notify('Удалена устаревшая блокировка: работающих процессов этого сервера нет.')
         record = json.loads(manifest.read_text()) if manifest.exists() else {'files': {}, 'status': 'new'}
         if record.get('status') == 'ready' and record.get('signature') == signature:
             try:

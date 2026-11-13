@@ -11,6 +11,7 @@ from pathlib import Path
 from .keyvalues import dumps, parse
 from .profiles import pool_config, difficulty_config
 from .catalog import load_candidates, weapon_config
+from .lifecycle import server_operation, assert_stopped
 
 PROJECT = Path(__file__).resolve().parent.parent
 MAP_NAME = re.compile(r'[a-z0-9][a-z0-9_]{1,95}\Z')
@@ -95,8 +96,12 @@ def _target(root, relative):
 
 def install(root: Path, save, tf2=None, plugin=None):
     root = check_server(root, tf2)
-    if (root/'.offline-casual-running').exists():
-        raise ValueError('Stop the managed server before installing/updating')
+    with server_operation(root):
+        assert_stopped(root)
+        return _install(root, save, tf2, plugin)
+
+
+def _install(root, save, tf2=None, plugin=None):
     plugin = Path(plugin or PROJECT/'build/offline_casual.smx')
     if not plugin.is_file():
         raise ValueError('Build offline_casual.smx first; see scripts/build.py')
@@ -130,8 +135,12 @@ def install(root: Path, save, tf2=None, plugin=None):
 
 def uninstall(root: Path):
     root = check_server(root)
-    if (root/'.offline-casual-running').exists():
-        raise ValueError('Stop the managed server before uninstalling')
+    with server_operation(root):
+        assert_stopped(root)
+        return _uninstall(root)
+
+
+def _uninstall(root):
     manifest = root/'.offline-casual-install.json'
     data = json.loads(manifest.read_text())
     retained = []
@@ -167,6 +176,12 @@ def plan(root: Path, map_name: str, performance='balanced', minimum=6, maximum=N
 
 def launch(root: Path, settings: dict, state: Path):
     root = check_server(root)
+    with server_operation(root):
+        assert_stopped(root)
+        return _launch(root, settings, state)
+
+
+def _launch(root, settings, state):
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     manifest_path = root/'.offline-casual-install.json'
@@ -231,8 +246,12 @@ def client_executable(tf2: Path):
 
 
 def clear_lock(lock):
-    (lock/'pid').unlink(missing_ok=True)
-    lock.rmdir()
+    root = Path(lock).parent.resolve()
+    with server_operation(root):
+        if os.name == 'nt':
+            (lock/'pid').unlink(missing_ok=True)
+            if lock.exists(): lock.rmdir()
+        else: assert_stopped(root)
 
 
 def terminate_server(process, force=False):

@@ -92,6 +92,14 @@ class SetupTests(unittest.TestCase):
                                     runner=lambda *args: self.fail('SteamCMD must not run'))
         self.assertEqual(result, self.server)
 
+    def test_stale_running_marker_is_recovered_before_offline_reuse(self):
+        self.provision()
+        marker = self.server/'.offline-casual-running'; marker.mkdir()
+        (marker/'pid').write_text('2147483647')
+        with patch('offline_casual.setup_runtime.download_asset', side_effect=AssertionError('network requested')):
+            self.assertEqual(prepare_server(self.server, self.state, lock=self.lock), self.server)
+        self.assertFalse(marker.exists())
+
     def test_existing_client_and_unrelated_nonempty_folder_are_preserved(self):
         game = self.root/'client'; game.mkdir()
         (game/'tf_linux64').write_bytes(b'original')

@@ -1,5 +1,6 @@
 """Local desktop launcher. Tk is optional; the CLI works without a display."""
 import logging
+import sys
 import queue
 import threading
 import time
@@ -11,7 +12,8 @@ from tkinter import font
 from tkinter.scrolledtext import ScrolledText
 from .storage import Save
 from .discovery import discover, inspect_profile
-from .session import maps, plan, launch, connect_client, clear_lock, terminate_server, client_executable
+from .session import maps, plan, launch, connect_client, clear_lock, terminate_server, client_executable, check_server
+from .lifecycle import stop_server
 from .cli import event_path, read_status, ready
 from .setup_runtime import SetupCancelled, default_server, prepare_server, validate_target
 from .navigation import navigation_message
@@ -25,6 +27,7 @@ class App:
         self.lock = None
         self.ready_at = None
         self.connected = False
+        self.stopping = None
         self.stopping_at = None
         self.preparing = None
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='oc-setup')
@@ -93,7 +96,7 @@ class App:
         ttk.Button(actions, text='Проверить папку', command=lambda: self.safe(self.check_paths)).pack(side='left', padx=(0, 8))
         self.play_button = ttk.Button(actions, text='Играть', command=lambda: self.safe(self.play))
         self.play_button.pack(side='left', padx=8)
-        ttk.Button(actions, text='Остановить', command=self.stop).pack(side='left')
+        ttk.Button(actions, text='Остановить', command=lambda: self.safe(self.stop)).pack(side='left')
         ttk.Button(actions, text='Показать лог', command=lambda: self.safe(self.show_log)).pack(side='left', padx=8)
         ttk.Button(panel, text='Найти TF2 и импортировать доступные настройки', command=lambda: self.safe(self.do_import)).grid(row=10, column=0, columnspan=3, sticky='w')
         ttk.Label(panel, text='Штатный рюкзак и магазин TF2 ещё не подключены к локальному профилю.', wraplength=850).grid(row=11, column=0, columnspan=3, sticky='w', pady=(12, 0))
@@ -160,7 +163,7 @@ class App:
         self.status.set(f'Карт для выбора: {len(names)}. При первом запуске сервер подготовится автоматически; совместимость карт ещё не сертифицирована.')
 
     def play(self):
-        if self.process or self.preparing: raise ValueError('Подготовка или матч уже запущены')
+        if self.process or self.preparing or self.stopping: raise ValueError('Подготовка, остановка или матч уже запущены')
         warmup = int(self.warmup.get())
         if not 0 <= warmup <= 180: raise ValueError('Прогрев: 0..180 секунд')
         if not self.tf2.get().strip():
@@ -195,6 +198,8 @@ class App:
         self.active_session = settings['session']
         self.active_warmup = options['warmup']
         self.ready_at, self.connected = None, False
+        self.stopping_at = None
+        self.server_exit = None
         self.started_at = time.monotonic()
         self.status.set('Сервер запускается; ожидаю ботов и навигацию. Генерация навигации при первом матче может занять несколько минут.')
 
@@ -202,9 +207,17 @@ class App:
         if self.preparing:
             self.setup_cancel.set()
             self.status.set('Останавливаю подготовку; уже скачанные файлы сохранятся.')
-        if self.process and self.process.poll() is None:
-            self.stopping_at = self.stopping_at or time.monotonic()
-            terminate_server(self.process, force=time.monotonic()-self.stopping_at > 10)
+            return
+        if self.stopping: return
+        if not sys.platform.startswith('linux'):
+            if self.process and self.process.poll() is None:
+                self.stopping_at = self.stopping_at or time.monotonic()
+                terminate_server(self.process, force=time.monotonic()-self.stopping_at > 10)
+            return
+        server = self.active_server if self.process else check_server(self.selected_server())
+        self.play_button.state(['disabled'])
+        self.status.set('Останавливаю процессы этой серверной папки. Проверяю также сервер, оставшийся от предыдущего окна.')
+        self.stopping = self.worker.submit(stop_server, server)
 
     def poll(self):
         while True:
@@ -223,17 +236,39 @@ class App:
                 self.status.set(str(error))
                 if not self.closing: messagebox.showerror('Подготовка сервера', str(error), parent=self.root)
             if not self.process: self.play_button.state(['!disabled'])
-        if self.process:
+        if self.stopping and self.stopping.done():
+            future, self.stopping = self.stopping, None
             try:
-                if self.stopping_at: self.stop()
+                result = future.result()
+                if self.process and self.process.poll() is None:
+                    raise RuntimeError('Остановка процесса не подтверждена; серверная блокировка сохранена.')
+                self.process = None
+                self.lock = None
+                if getattr(self, 'server_exit', None) is not None:
+                    self.status.set(f'Сервер завершён: {self.server_exit}. Оставшиеся процессы остановлены. Лог: {self.state / "server.log"}. Кнопка «Показать лог» открывает его здесь.')
+                else:
+                    self.status.set(f'Сервер остановлен. Завершено процессов: {len(result["stopped_pids"])}. Можно снова нажать «Играть».')
+            except Exception as error:
+                logging.exception('Server stop failed')
+                self.closing = False
+                self.status.set(str(error))
+                messagebox.showerror('Остановка сервера', str(error), parent=self.root)
+            if not self.process: self.play_button.state(['!disabled'])
+        if self.process and not self.stopping:
+            try:
+                if self.stopping_at and not sys.platform.startswith('linux'): self.stop()
                 self.save.ingest(event_path(self.active_server))
                 if self.process.poll() is not None:
-                    terminate_server(self.process)
-                    self.status.set(f'Сервер завершён: {self.process.returncode}. Лог: {self.state / "server.log"}. Кнопка «Показать лог» открывает его прямо здесь.')
-                    clear_lock(self.lock)
-                    self.process = None
-                    self.stopping_at = None
-                    self.play_button.state(['!disabled'])
+                    code = self.process.returncode
+                    self.server_exit = code
+                    if sys.platform.startswith('linux'):
+                        self.stop()  # Check/reap the wrapper's surviving server children too.
+                    else:
+                        terminate_server(self.process)
+                        clear_lock(self.lock)
+                        self.process = None
+                        self.play_button.state(['!disabled'])
+                    self.status.set(f'Сервер завершён: {code}. Проверяю оставшиеся процессы. Лог: {self.state / "server.log"}.')
                 else:
                     status = read_status(self.active_server)
                     if status.get('session') == self.active_session:
@@ -280,17 +315,23 @@ class App:
         self.closing = True
         if self.preparing:
             self.stop()
-            self.root.after(200, self.close)
+            self.root.after(200, self._continue_close)
             return
-        if self.process and self.process.poll() is None:
+        if self.stopping:
+            self.root.after(200, self._continue_close)
+            return
+        if self.process and (sys.platform.startswith('linux') or self.process.poll() is None):
             self.stop()
-            self.root.after(200, self.close)
+            self.root.after(200, self._continue_close)
             return
         if self.process and self.lock:
             terminate_server(self.process)
             clear_lock(self.lock)
         self.worker.shutdown(wait=False, cancel_futures=True)
         self.save.close(); self.root.destroy()
+
+    def _continue_close(self):
+        if self.closing: self.close()
 
 
 def run(state, auto_play=False):

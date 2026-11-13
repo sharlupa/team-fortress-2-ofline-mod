@@ -21,6 +21,8 @@ def main(argv=None):
     prepare = sub.add_parser('prepare', help='Automatically prepare the local server and required addons')
     prepare.add_argument('--server', type=Path)
     prepare.add_argument('--tf2', type=Path)
+    stop = sub.add_parser('stop', help='Stop this local server, including a server left by another launcher')
+    stop.add_argument('--server', type=Path)
     sub.add_parser('diagnose-gui', help='Check Python/Tk libraries without opening a window')
     support = sub.add_parser('support-report', help='Read only version/addon metadata; no cfg or binaries')
     support.add_argument('--tf2', type=Path)
@@ -73,7 +75,13 @@ def main(argv=None):
         return
     save = Save(args.state/'profile.sqlite3')
     try:
-        if args.command == 'prepare':
+        if args.command == 'stop':
+            from .lifecycle import stop_server
+            from .session import check_server
+            from .setup_runtime import default_server
+            selected = args.server or save.get('launcher', {}).get('server') or default_server(args.state)
+            result = stop_server(check_server(selected))
+        elif args.command == 'prepare':
             from .setup_runtime import prepare_server
             result = str(prepare_server(args.server, args.state, args.tf2, notify=lambda m: print(m, flush=True)))
         elif args.command == 'support-report':

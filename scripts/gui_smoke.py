@@ -2,6 +2,7 @@
 """Real Tk widgets on DISPLAY; no TF2 simulation is asserted by this test."""
 import argparse
 import subprocess
+import shutil
 import sys
 import tempfile
 import threading
@@ -100,6 +101,26 @@ def main():
             app.poll()
             connect.assert_called_once_with(client)
         app.process = None
+        # A new window has no Popen handle for the old server. Stop must still
+        # terminate only that root's verified process and clear its old marker.
+        if sys.platform.startswith('linux'):
+            shutil.copyfile(shutil.which('sleep'), server/'srcds_linux64')
+            (server/'srcds_linux64').chmod(0o755)
+            child = subprocess.Popen([str(server/'srcds_linux64'), '30'], cwd=server, start_new_session=True)
+            marker = server/'.offline-casual-running'; marker.mkdir()
+            (marker/'pid').write_text(str(child.pid))
+            app.server.set(str(server))
+            try:
+                next(w for w in buttons if w.cget('text') == 'Остановить').invoke()
+                deadline = time.monotonic()+15
+                while app.stopping and time.monotonic() < deadline:
+                    root.update(); app.poll(); time.sleep(.02)
+                assert app.stopping is None
+                child.wait(timeout=2)
+                assert not marker.exists()
+                assert 'Сервер остановлен' in app.status.get()
+            finally:
+                if child.poll() is None: child.kill(); child.wait(timeout=2)
         # The crash log can be inspected in the launcher without guessing paths.
         (folder/'server.log').write_text('Using default binary: ./srcds_linux\nFATAL ERROR: Could not load: replay_srv.so\n')
         next(w for w in buttons if w.cget('text') == 'Показать лог').invoke()

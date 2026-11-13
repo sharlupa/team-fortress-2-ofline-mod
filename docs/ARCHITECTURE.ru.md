@@ -23,6 +23,7 @@ offline_casual/
   cli.py                 команды установки, запуска, импорт, экономика
   gui.py                 отдельный локальный интерфейс Tk
   session.py             validation, manifest, launch, process lifecycle
+  lifecycle.py           Linux identity/pidfd, orphan stop, stale marker, mutex
   setup_runtime.py       отдельный сервер: SteamCMD, пакеты, retry, cancel
   discovery.py           чтение Steam libraries / безопасный cfg import
   profiles.py            persistent bot pool, archetypes, NavBot difficulty
