@@ -1,0 +1,15 @@
+{
+  "disclaimer": "Local simulation only. These weights are project settings, NOT official TF2 probabilities.",
+  "starting_coins": 500,
+  "products": {
+    "key": {"name": "Локальный ключ", "price": 50, "kind": "key"},
+    "case": {"name": "Локальный кейс №1", "price": 25, "kind": "case"},
+    "plain_hat": {"name": "Простая локальная шапка", "price": 100, "kind": "cosmetic"}
+  },
+  "case_table": [
+    {"item": "plain_hat", "quality": "Unique", "weight": 80, "effect": null},
+    {"item": "plain_hat", "quality": "Strange", "weight": 18, "effect": null},
+    {"item": "plain_hat", "quality": "Unusual", "weight": 1, "effect": "local_glow"},
+    {"item": "plain_hat", "quality": "Unusual", "weight": 1, "effect": "local_sparks"}
+  ]
+}

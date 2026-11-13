@@ -1,0 +1,139 @@
+import json
+import os
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from offline_casual import keyvalues
+from offline_casual.profiles import generate_pool, difficulty_config, pool_config
+from offline_casual.session import (check_server, install, uninstall, plan, launch,
+                                    clear_lock, terminate_server, maps)
+from offline_casual.storage import Save
+from offline_casual.cli import ready
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.server = self.root/'dedicated'
+        (self.server/'tf/maps').mkdir(parents=True)
+        self.exe = self.server/('srcds_win64.exe' if os.name == 'nt' else 'srcds_run')
+        self.exe.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        self.exe.chmod(0o755)
+        (self.server/'tf/maps/koth_viaduct.bsp').write_bytes(b'fixture, not a real BSP')
+        self.plugin = self.root/'plugin.smx'; self.plugin.write_bytes(b'fixture plugin')
+        self.save = Save(self.root/'save.sqlite3')
+
+    def tearDown(self):
+        self.save.close(); self.temp.cleanup()
+
+    def test_real_client_install_is_refused(self):
+        (self.server/'tf_win64.exe').touch()
+        with self.assertRaises(ValueError): install(self.server, self.save, plugin=self.plugin)
+        self.assertFalse((self.server/'.offline-casual-install.json').exists())
+
+    def test_nested_server_is_refused(self):
+        with self.assertRaises(ValueError): check_server(self.server, self.root)
+
+    def test_separate_server_in_same_steam_library_is_allowed(self):
+        steamapps = self.root/'Steam/steamapps'
+        server = steamapps/'common/TF2 Dedicated'
+        (server/'tf').mkdir(parents=True)
+        (server/self.exe.name).touch()
+        manifest = steamapps/'appmanifest_440.acf'
+        manifest.write_text(keyvalues.dumps({'AppState': {'installdir': 'Team Fortress 2'}}))
+        self.assertEqual(check_server(server), server.resolve())
+        manifest.write_text(keyvalues.dumps({'AppState': {'installdir': 'TF2 Dedicated'}}))
+        with self.assertRaises(ValueError): check_server(server)
+
+    def test_install_is_repeatable_uninstall_keeps_modified_and_user_data(self):
+        installed = install(self.server, self.save, plugin=self.plugin)
+        self.assertEqual(install(self.server, self.save, plugin=self.plugin), installed)
+        changed = self.server/installed[1]; changed.write_text('user modification')
+        unrelated = self.server/'tf/cfg/user.cfg'
+        unrelated.parent.mkdir(); unrelated.write_text('sensitivity 3')
+        retained = uninstall(self.server)
+        self.assertIn(installed[1], retained)
+        self.assertEqual(changed.read_text(), 'user modification')
+        self.assertTrue(unrelated.exists())
+        self.assertTrue(self.save.path.exists())
+
+    def test_installer_refuses_foreign_file(self):
+        destination = self.server/'tf/addons/sourcemod/plugins/offline_casual.smx'
+        destination.parent.mkdir(parents=True); destination.write_text('foreign')
+        with self.assertRaises(ValueError): install(self.server, self.save, plugin=self.plugin)
+        self.assertEqual(destination.read_text(), 'foreign')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX symlink fixture')
+    def test_installer_refuses_symlink_escape(self):
+        (self.server/'tf/addons').symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError): install(self.server, self.save, plugin=self.plugin)
+        self.assertFalse((self.root/'sourcemod').exists())
+
+    def test_invalid_map_and_limits(self):
+        for name in ('../koth_viaduct', 'koth_viaduct;quit', 'koth_viaduct\nquit', 'absent_map'):
+            with self.assertRaises(ValueError): plan(self.server, name)
+        for minimum, maximum in ((0, 4), (8, 3), (2, 99)):
+            with self.assertRaises(ValueError): plan(self.server, 'koth_viaduct', minimum=minimum, maximum=maximum)
+
+    def test_population_varies_inside_requested_range(self):
+        rng = random.Random(440)
+        samples = [plan(self.server, 'koth_viaduct', minimum=6, maximum=18, rng=rng)['initial'] for _ in range(100)]
+        self.assertGreater(len(set(samples)), 10)
+        self.assertTrue(all(6 <= s <= 18 for s in samples))
+
+    def test_map_hint_is_not_certification(self):
+        self.assertEqual(maps(self.server)[0]['verification'], 'untested')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX process fixture, not a TF2 runtime test')
+    def test_launch_binds_loopback_insecure_and_excludes_overlapping_sessions(self):
+        install(self.server, self.save, plugin=self.plugin)
+        settings = plan(self.server, 'koth_viaduct')
+        process, lock = launch(self.server, settings, self.root/'state')
+        try:
+            with self.assertRaises(FileExistsError): launch(self.server, settings, self.root/'state')
+            process.wait(timeout=5)
+            arguments = (self.root/'state/server.log').read_text().splitlines()
+            self.assertIn('-insecure', arguments)
+            self.assertEqual(arguments[arguments.index('-ip')+1], '127.0.0.1')
+            self.assertEqual(arguments[arguments.index('+sv_lan')+1], '1')
+            self.assertEqual(arguments[arguments.index('+sv_cheats')+1], '1')
+        finally:
+            if process.poll() is None: terminate_server(process); process.wait(timeout=5)
+            clear_lock(lock)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_client_waits_for_real_population_and_matching_session(self):
+        status = {'session': 'a', 'nav_loaded': '1', 'target': '8', 'bots': '0'}
+        self.assertFalse(ready(status, 'a'))
+        status['bots'] = '7'
+        self.assertTrue(ready(status, 'a'))
+        self.assertFalse(ready(status, 'b'))
+        status['nav_loaded'] = '0'
+        self.assertFalse(ready(status, 'a'))
+
+    def test_profiles_are_reproducible_and_unique(self):
+        pool = generate_pool(440)
+        self.assertEqual(pool, generate_pool(440))
+        self.assertNotEqual(pool, generate_pool(441))
+        self.assertEqual(len({p['name'] for p in pool}), 256)
+        self.assertGreater(len({p['preferred_class'] for p in pool}), 8)
+
+    def test_skill_changes_reaction_and_decisions(self):
+        groups = list(difficulty_config()['BotDifficultyProfiles'].values())
+        self.assertTrue(all(float(a['minrecognitiontime']) > float(b['minrecognitiontime']) for a,b in zip(groups, groups[1:])))
+        self.assertGreater(groups[-1]['teamwork'], groups[0]['teamwork'])
+        self.assertGreater(groups[-1]['game_awareness'], groups[0]['game_awareness'])
+        self.assertGreaterEqual(float(groups[-1]['minrecognitiontime']), .20)
+
+    def test_keyvalues_roundtrip_and_rejects_malformed(self):
+        text = keyvalues.dumps(pool_config(generate_pool(440)))
+        parsed = keyvalues.parse(text)
+        self.assertEqual(len(parsed['OfflineCasualProfiles']), 256)
+        for invalid in ('"a" {', '"a" "unterminated', '"a" "x" "a" "y"', '#include evil', '}'):
+            with self.assertRaises(ValueError): keyvalues.parse(invalid)
+
+
+if __name__ == '__main__': unittest.main()

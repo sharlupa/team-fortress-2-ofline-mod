@@ -1,0 +1,33 @@
+{
+  "researched_at": "2026-11-13",
+  "sourcemod_toolchain": {
+    "version": "1.12.0-git7260",
+    "url": "https://sm.alliedmods.net/smdrop/1.12/sourcemod-1.12.0-git7260-linux.tar.gz",
+    "sha256": "b01719e6143bc7d5bb63aae8086d031574da6ef838f041ba4b8ab72c8c75b888"
+  },
+  "navbot": {
+    "repository": "https://github.com/caxanga334/NavBot",
+    "commit": "1b9a264b60d63932d0409d226402d8ee3a2f4054",
+    "license": "GPL-3.0",
+    "vendored": "scripting/include only; native extension must be installed separately"
+  },
+  "randomizer": {
+    "repository": "https://github.com/FortyTwoFortyTwo/Randomizer",
+    "commit": "93a6c565464f8100edd502d2b53c01450192970f",
+    "license": "GPL-3.0",
+    "vendored": "weapons.cfg and reskins.cfg only; runtime plugin optional"
+  },
+  "tf_econ_data": {
+    "repository": "https://github.com/nosoop/SM-TFEconData",
+    "commit": "ebda82c403b27e2fc52616dbc3c068976dca86ff",
+    "license": "GPL-3.0",
+    "vendored": "tf_econ_data.inc only; runtime plugin optional"
+  },
+  "runtime": {
+    "tf2_client": "Steam app 440, installed and initialized before offline use",
+    "tf2_server": "Steam app 232250, separate installation; exact build NOT tested here",
+    "metamod": "compatible x64 build, see NavBot INSTALL.md",
+    "sourcemod": "1.12 matching the installed NavBot binary ABI",
+    "warning": "This lock pins source/toolchain inputs, not a certified TF2/extension binary combination."
+  }
+}

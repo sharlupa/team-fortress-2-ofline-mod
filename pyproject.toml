@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tf2-offline-casual"
+version = "0.1.0"
+description = "Isolated local TF2 session manager and NavBot companion"
+requires-python = ">=3.11"
+license = {text = "GPL-3.0-only"}
+dependencies = []
+
+[project.scripts]
+offline-casual = "offline_casual.cli:main"
+
+[tool.setuptools.package-data]
+offline_casual = ["data/*.json"]
+
+[tool.setuptools.packages.find]
+include = ["offline_casual*"]

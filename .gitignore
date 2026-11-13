@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+work/
+build/*
+!build/offline_casual.smx
+!build/build-report.json
+*.sqlite3*
+*.log
+*.zip
+.venv/

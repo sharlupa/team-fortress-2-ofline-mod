@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "note": "No in-game tests were possible here. Every entry is a test candidate, not a support claim.",
+  "required_evidence": ["tf2_build_id", "navbot_commit", "sourcemod_version", "metamod_version", "os_arch", "map_sha256", "smnav_sha256", "date", "demo_or_log", "outcome"],
+  "maps": [
+    {"name": "koth_viaduct", "mode": "koth", "status": "untested"},
+    {"name": "cp_badlands", "mode": "5cp", "status": "untested"},
+    {"name": "cp_dustbowl", "mode": "attack_defend_multistage", "status": "untested"},
+    {"name": "pl_badwater", "mode": "payload", "status": "untested"},
+    {"name": "pl_goldrush", "mode": "payload_multistage", "status": "untested"},
+    {"name": "plr_hightower", "mode": "payload_race", "status": "untested"},
+    {"name": "ctf_2fort", "mode": "ctf", "status": "untested"},
+    {"name": "arena_lumberyard", "mode": "arena", "status": "untested"},
+    {"name": "sd_doomsday", "mode": "special_delivery", "status": "untested"},
+    {"name": "pass_brickyard", "mode": "passtime", "status": "untested"}
+  ]
+}
