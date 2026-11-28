@@ -1,0 +1,11 @@
+{
+  "sdk_repository": "https://github.com/ValveSoftware/source-sdk-2013.git",
+  "sdk_revision": "e1f1fd42271805072f052051c26c21caa2c87b04",
+  "steam_runtime_sdk": {
+    "version": "3.0.20261110.268881",
+    "url": "https://repo.steampowered.com/steamrt-images-sniper/snapshots/3.0.20261110.268881/com.valvesoftware.SteamRuntime.Sdk-amd64,i386-sniper-sysroot.tar.gz",
+    "sha256": "89e18e0b0605609b1313e3177ae90a4cac04bb765a13ddc1692c8da5c2898ef1"
+  },
+  "client_engine_app": 243750,
+  "dedicated_engine_app": 244310
+}

@@ -7,7 +7,14 @@ public void OnPreNavBotUpdate(NavBot bot)
 {
     if (!g_Enabled || !bot.IsAlive) return;
     int client = bot.Index, p = g_Profile[client];
-    if (p < 0 || GetGameTime() < g_NextDecision[client]) return;
+    if (p < 0) return;
+    if (UpdatePyroCombo(bot)) return;
+    if (UpdateGardener(bot)) return;
+    if (UpdateHeavySupport(bot)) return;
+    UpdateVaccinator(bot);
+    UpdateSelfDefense(bot);
+    UpdateNavigationRecovery(bot);
+    if (GetGameTime() < g_NextDecision[client]) return;
     g_NextDecision[client] = GetGameTime() + GetRandomFloat(6.0, 12.0);
     Address behavior = bot.GetBehaviorInterface();
     if (NavBotBehaviorInterface.IsRunningPluginCommand(behavior)) return;
@@ -15,10 +22,14 @@ public void OnPreNavBotUpdate(NavBot bot)
     if (NavBotSensorInterface.GetPrimaryKnownThreatIndex(sensor, true) > 0) return;
     // Skill changes decisions as well as aim. Novices rarely coordinate.
     float skill = float(g_Skills[p]) / 15.0;
-    if (GetRandomFloat(0.0, 1.0) > 0.10 + skill*0.65) return;
+    float teamwork = 0.10 + skill*0.65;
+    if (g_Style[p] == Style_Social) teamwork += 0.15;
+    else if (g_Style[p] == Style_Aggressive) teamwork -= 0.08;
+    if (GetRandomFloat(0.0, 1.0) > teamwork) return;
     TFClassType role = TFClass_Unknown;
     if (bot.GetHealthState() != NAVBOT_HEALTH_OK) role = TFClass_Medic;
-    else if (TF2_GetPlayerClass(client) == TFClass_Pyro && StrEqual(g_Archetypes[p], "engineer_guard")) role = TFClass_Engineer;
+    else if (TF2_GetPlayerClass(client) == TFClass_Pyro &&
+        WeaponDefinition(GetPlayerWeaponSlot(client, TFWeaponSlot_Melee)) == 153) role = TFClass_Engineer;
     if (role == TFClass_Unknown) return;
     float here[3]; GetClientAbsOrigin(client, here);
     int chosen;

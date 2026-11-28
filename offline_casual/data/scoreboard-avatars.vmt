@@ -1,0 +1,7 @@
+"UnlitGeneric"
+{
+    "$basetexture" "vgui/offline_casual/scoreboard_avatars"
+    "$vertexcolor" "1"
+    "$vertexalpha" "1"
+    "$ignorez" "1"
+}

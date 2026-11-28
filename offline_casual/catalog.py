@@ -16,3 +16,16 @@ def load_candidates(path: Path) -> dict:
 
 def weapon_config(catalog):
     return {'OfflineCasualWeapons': {str(k): {'name': v} for k, v in catalog.items()}}
+
+
+def starting_armory():
+    """Curated candidates, then validated against the installed native schema.
+
+    Keep the Original and Holy Mackerel: their projectile origin / hit reporting
+    differ from stock. Cosmetic-only variants are absent from this source list.
+    Spy watches are not in Randomizer's weapon-slot list, so include them here.
+    """
+    path = Path(__file__).resolve().parent.parent/'third_party/randomizer/weapons.cfg'
+    candidates = load_candidates(path)
+    candidates.update({'30': 'Invis Watch', '59': 'Dead Ringer', '60': 'Cloak and Dagger'})
+    return {'OfflineArmoryCandidates': {'items': {key: '1' for key in sorted(candidates, key=int)}}}

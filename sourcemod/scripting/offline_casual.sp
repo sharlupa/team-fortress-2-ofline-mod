@@ -18,11 +18,17 @@ public Plugin myinfo = {
     url = "https://github.com/caxanga334/NavBot"
 };
 
-#define POOL_MAX 512
+#define POOL_MAX 513
 char g_Names[POOL_MAX][64], g_Classes[POOL_MAX][24], g_Weapons[POOL_MAX][96], g_Archetypes[POOL_MAX][32];
 int g_Skills[POOL_MAX], g_Levels[POOL_MAX], g_Profile[MAXPLAYERS+1], g_Count;
 float g_Switch[POOL_MAX];
+enum BotStyle { Style_Objective, Style_Social, Style_Aggressive, Style_Cautious }
+BotStyle g_Style[POOL_MAX];
+ConVar g_ServerGravity;
 bool g_Used[POOL_MAX], g_Enabled, g_Generating, g_UseWeapons, g_AutoGenerate;
+bool g_InitialClassPending[MAXPLAYERS+1];
+int g_RareSpy = -1;
+bool g_RareSpyPending;
 float g_GenerationRequestedAt;
 int g_Min, g_Max, g_Target, g_Sequence, g_Heal[MAXPLAYERS+1];
 char g_Session[40], g_Events[PLATFORM_MAX_PATH], g_Status[PLATFORM_MAX_PATH];
@@ -32,8 +38,15 @@ Handle g_Timer;
 #include "include/offline_casual/guard.inc"
 #include "include/offline_casual/navigation.inc"
 #include "include/offline_casual/loadouts.inc"
+#include "include/offline_casual/self_defense.inc"
 #include "include/offline_casual/rewards.inc"
+#include "include/offline_casual/pyro_combo.inc"
+#include "include/offline_casual/medic_vaccinator.inc"
+#include "include/offline_casual/soldier_gardener.inc"
+#include "include/offline_casual/heavy_support.inc"
+#include "include/offline_casual/tactics_status.inc"
 #include "include/offline_casual/tactics.inc"
+#include "include/offline_casual/rare_spy.inc"
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
@@ -53,12 +66,25 @@ public void OnPluginStart()
     for (int i=0; i<=MAXPLAYERS; i++) g_Profile[i] = -1;
     RegConsoleCmd("sm_oc", MenuCommand);
     RegConsoleCmd("sm_oc_nav_generate", GenerateCommand);
+    RegConsoleCmd("sm_oc_rare_spy", RareSpyCommand);
+    AddCommandListener(RareSpyJoinClass, "joinclass");
+    RegServerCmd("oc_tactics_status", TacticsStatusCommand);
+    g_ComboEnabled = CreateConVar("oc_combo_pyro", "1", "Use short visible-target weapon combinations for equipped Pyros.", FCVAR_NONE, true, 0.0, true, 1.0);
+    g_VaccinatorEnabled = CreateConVar("oc_vaccinator", "1", "Select Vaccinator resistance from a visible known enemy weapon.", FCVAR_NONE, true, 0.0, true, 1.0);
+    g_GardenerEnabled = CreateConVar("oc_market_gardener", "1", "Use rocket-jump attacks for experienced Soldier bots with the Market Gardener.", FCVAR_NONE, true, 0.0, true, 1.0);
+    g_ServerGravity = FindConVar("sv_gravity");
+    g_HeavySupportEnabled = CreateConVar("oc_heavy_support", "1", "Allow experienced Heavies to share food with injured visible teammates.", FCVAR_NONE, true, 0.0, true, 1.0);
+    g_TacticsDiagnostics = CreateConVar("oc_tactics_diagnostics", "0", "Export local bot tactics counters.", FCVAR_NONE, true, 0.0, true, 1.0);
     HookEvent("player_spawn", SpawnEvent);
     HookEvent("player_death", DeathEvent);
+    HookEvent("player_hurt", RecordDamageThreat);
     HookEvent("teamplay_point_captured", CaptureEvent);
     HookEvent("teamplay_capture_blocked", DefendEvent);
     HookEvent("player_healed", HealEvent);
     HookEvent("teamplay_round_win", WinEvent);
+    HookEvent("teamplay_game_over", MatchCompleteEvent);
+    HookEvent("tf_game_over", MatchCompleteEvent);
+    HookEvent("player_disconnect", HistoryDisconnect, EventHookMode_Pre);
     BuildPath(Path_SM, g_Events, sizeof(g_Events), "data/offline_casual/events.jsonl");
     BuildPath(Path_SM, g_Status, sizeof(g_Status), "data/offline_casual/status.cfg");
     char folder[PLATFORM_MAX_PATH];
@@ -72,22 +98,35 @@ public void OnMapStart()
     g_Enabled = false;
     g_Generating = false;
     g_AutoGenerate = false;
+    g_RareSpyPending = false;
     g_GenerationRequestedAt = 0.0;
     g_NextPopulation = 0.0;
     g_PathFailures = 0;
     g_StuckEvents = 0;
-    for (int i=0; i<=MAXPLAYERS; i++) { g_Profile[i] = -1; g_Heal[i] = 0; g_NextDecision[i] = 0.0; }
+    g_RecoveryAttempts = g_RecoveryEscapes = g_ThreatReacquisitions = g_EngineerDefenseInterrupts = 0;
+    g_HistoryOwner = 0;
+    g_HistorySeconds = 0.0;
+    for (int i=0; i<=MAXPLAYERS; i++) {
+        g_Profile[i] = -1; g_Heal[i] = 0; g_NextDecision[i] = 0.0;
+        g_InitialClassPending[i] = false;
+        ResetCombo(i, true); ResetVaccinator(i, true); ResetGardener(i, true); ResetHeavySupport(i, true);
+        ResetNavigationRecovery(i); ResetSelfDefense(i);
+    }
     for (int i=0; i<POOL_MAX; i++) g_Used[i] = false;
 }
 
 public void OnMapEnd()
 {
+    EndMatchHistory(g_HistoryOwner);
+    ReleaseGenerationClient();
     g_Enabled = false;
     g_Timer = null; // TIMER_FLAG_NO_MAPCHANGE destroys the timer.
 }
 
 public void OnPluginEnd()
 {
+    EndMatchHistory(g_HistoryOwner);
+    ReleaseGenerationClient();
     if (!g_Enabled) return;
     for (int client=1; client<=MaxClients; client++) {
         if (g_Profile[client] >= 0 && IsClientInGame(client) && IsFakeClient(client))
@@ -137,13 +176,16 @@ public void OnConfigsExecuted()
     // This manager owns the quota. Native TFBots and external quota managers must be off.
     ConVar quota = FindConVar("tf_bot_quota");
     if (quota != null) quota.IntValue = 0;
-    // Preparation happens before the human connects. On engines exposing this
-    // setting, keep empty-server simulation ticking for nav generation/timers.
+    // TF2 uses its own hibernation cvar; sv_hibernate_when_empty is absent
+    // on the retail TF2 dedicated server. Keep both for compatible engines.
+    ConVar tfHibernate = FindConVar("tf_allow_server_hibernation");
+    if (tfHibernate != null) tfHibernate.BoolValue = false;
     ConVar hibernate = FindConVar("sv_hibernate_when_empty");
     if (hibernate != null) hibernate.BoolValue = false;
     if (g_UseWeapons) ConfigureRandomizer();
     g_Enabled = true;
     RecoverSequence();
+    for (int client=1; client<=MaxClients; client++) StartMatchHistory(client);
     g_Timer = CreateTimer(interval, PopulationTick, _, TIMER_REPEAT|TIMER_FLAG_NO_MAPCHANGE);
     if (!NavBotNavMesh.IsLoaded() && g_AutoGenerate) StartGeneration();
     else if (NavBotNavMesh.IsLoaded()) CreateTimer(2.0, AuditNavigation, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -154,12 +196,15 @@ public void OnConfigsExecuted()
 void LoadProfiles()
 {
     g_Count = 0;
+    g_RareSpy = -1;
     KeyValues kv = new KeyValues("OfflineCasualProfiles");
     char path[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, path, sizeof(path), "configs/offline_casual/profiles.cfg");
     if (!kv.ImportFromFile(path) || !kv.GotoFirstSubKey()) { delete kv; SetFailState("Missing bot profiles"); return; }
     do {
         int p = g_Count++;
+        char key[24];
+        kv.GetSectionName(key, sizeof(key));
         kv.GetString("name", g_Names[p], sizeof(g_Names[]));
         kv.GetString("class", g_Classes[p], sizeof(g_Classes[]));
         kv.GetString("weapons", g_Weapons[p], sizeof(g_Weapons[]));
@@ -167,8 +212,15 @@ void LoadProfiles()
         g_Skills[p] = kv.GetNum("skill");
         g_Levels[p] = kv.GetNum("level");
         g_Switch[p] = kv.GetFloat("switch_chance", 0.05);
+        char style[16]; kv.GetString("style", style, sizeof(style));
+        g_Style[p] = StrEqual(style, "social") ? Style_Social : StrEqual(style, "aggressive") ? Style_Aggressive :
+            StrEqual(style, "cautious") ? Style_Cautious : Style_Objective;
         if (g_Skills[p] < 0 || g_Skills[p] > 15 || TF2_GetClass(g_Classes[p]) == TFClass_Unknown || !ValidWeaponList(g_Weapons[p]))
         { delete kv; SetFailState("Invalid bot profile %d", p); return; }
+        if (StrEqual(key, "rare_spy")) {
+            g_RareSpy = p;
+            g_RareSpyPending = GetRandomInt(1, 10000) <= kv.GetNum("chance_per_10000");
+        }
     } while (g_Count < POOL_MAX && kv.GotoNextKey());
     delete kv;
     if (g_Count < 32) SetFailState("At least 32 virtual profiles required");
@@ -177,6 +229,7 @@ void LoadProfiles()
 public Action PopulationTick(Handle timer)
 {
     if (!g_Enabled || !SafeServer()) return Plugin_Continue;
+    HistoryTick();
     if (!NavBotNavMesh.IsLoaded()) { WriteStatus(); return Plugin_Continue; }
     int humans, bots;
     for (int i=1; i<=MaxClients; i++) {
@@ -193,46 +246,91 @@ public Action PopulationTick(Handle timer)
     // Reserve the owner's slot even before the client joins; never fill it with a bot.
     int desired = g_Target - (humans > 0 ? humans : 1);
     if (desired < 0) desired = 0;
+    bool rare = g_RareSpyPending && RareSpyAvailable() && !g_Used[g_RareSpy];
     if (bots < desired && bots + humans < MaxClients) {
-        int p = GetRandomInt(0, g_Count-1), tries;
-        while (g_Used[p] && tries++ < g_Count) p = (p+1)%g_Count;
-        if (!g_Used[p]) {
-            NavBot bot = NavBot(g_Names[p]);
-            if (!bot.IsNull) {
-                int client = bot.Index;
-                g_Profile[client] = p;
-                g_Used[p] = true;
-                bot.SetSkillLevel(g_Skills[p]);
-                char command[64];
-                Format(command, sizeof(command), "joinclass %s", g_Classes[p]);
-                bot.DelayedFakeClientCommand(command);
-                LogMessage("OC join id=%d name=%s level=%d skill=%d", p, g_Names[p], g_Levels[p], g_Skills[p]);
-            } else LogError("OC NavBot creation failed");
-        }
-    } else if (bots > desired) {
+        int p = rare ? g_RareSpy : PickAvailableBotProfile(bots);
+        if (p >= 0 && SpawnManagedBot(p) && rare) g_RareSpyPending = false;
+    } else if (bots > desired || (rare && bots == desired)) {
         for (int i=MaxClients; i>=1; i--) {
-            if (IsClientInGame(i) && g_Profile[i] >= 0) { KickClient(i, "Offline Casual: virtual player left"); break; }
+            if (IsClientInGame(i) && !IsClientInKickQueue(i) && g_Profile[i] >= 0 && g_Profile[i] != g_RareSpy) {
+                KickClient(i, "Disconnect by user.");
+                break;
+            }
         }
     }
     WriteStatus();
+    ConVar diagnostics = FindConVar("oc_bot_loadouts_diagnostics");
+    if (g_TacticsDiagnostics.BoolValue) WriteTacticsStatus();
+    if (NativeBotLoadouts() && diagnostics != null && diagnostics.BoolValue)
+        ServerCommand("oc_bot_loadouts_status");
     return Plugin_Continue;
+}
+
+bool SpawnManagedBot(int profile)
+{
+    NavBot bot = NavBot(g_Names[profile]);
+    if (bot.IsNull) {
+        LogError("OC NavBot creation failed");
+        return false;
+    }
+    int client = bot.Index;
+    g_Profile[client] = profile;
+    g_Used[profile] = true;
+    bot.SetSkillLevel(g_Skills[profile]);
+    // NavBot joins a team before the manager applies the preferred class.
+    g_InitialClassPending[client] = true;
+    if (IsPlayerAlive(client))
+        CreateTimer(0.25, EquipAfterSpawn, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
+    LogMessage("OC join id=%d name=%s level=%d skill=%d", profile, g_Names[profile], g_Levels[profile], g_Skills[profile]);
+    return true;
+}
+
+int PickAvailableBotProfile(int bots)
+{
+    // Alternate the extremes with middle-skill players, even in small lobbies.
+    int slot = bots % 4;
+    int minimum = slot == 1 ? 11 : slot == 0 ? 0 : 5;
+    int maximum = slot == 0 ? 4 : slot == 1 ? 15 : 10;
+    int start = GetRandomInt(0, g_Count - 1), fallback = -1;
+    for (int offset = 0; offset < g_Count; offset++) {
+        int profile = (start + offset) % g_Count;
+        if (g_Used[profile] || profile == g_RareSpy) continue;
+        if (g_Skills[profile] >= minimum && g_Skills[profile] <= maximum) return profile;
+        if (fallback < 0) fallback = profile;
+    }
+    return fallback;
 }
 
 public void OnClientDisconnect(int client)
 {
     if (g_Profile[client] >= 0) g_Used[g_Profile[client]] = false;
     g_Profile[client] = -1;
+    g_InitialClassPending[client] = false;
     g_Heal[client] = 0;
+    ResetCombo(client, true);
+    ResetVaccinator(client, true);
+    ResetGardener(client, true);
+    ResetHeavySupport(client, true);
+    ResetNavigationRecovery(client);
+    ResetSelfDefense(client);
 }
 
 public void OnClientPostAdminCheck(int client)
 {
-    if (!IsFakeClient(client) && !LocalHuman(client)) KickClient(client, "Offline Casual accepts one loopback player only");
+    if (IsFakeClient(client)) return;
+    if (!LocalHuman(client)) KickClient(client, "Offline Casual accepts one loopback player only");
+    else if (g_Enabled) WriteStatus();
 }
 
 public void SpawnEvent(Event event, const char[] name, bool dontBroadcast)
 {
     if (!g_Enabled) return;
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    StartMatchHistory(client);
+    if (client > 0) {
+        ResetCombo(client); ResetVaccinator(client); ResetGardener(client); ResetHeavySupport(client);
+        ResetNavigationRecovery(client); ResetSelfDefense(client);
+    }
     CreateTimer(0.25, EquipAfterSpawn, event.GetInt("userid"), TIMER_FLAG_NO_MAPCHANGE);
 }
 
@@ -241,6 +339,11 @@ public void DeathEvent(Event event, const char[] name, bool dontBroadcast)
     if (!g_Enabled) return;
     if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0) return;
     int victim = GetClientOfUserId(event.GetInt("userid"));
+    Reward(victim, "death");
+    if (victim > 0) {
+        ResetCombo(victim); ResetVaccinator(victim); ResetGardener(victim); ResetHeavySupport(victim);
+        ResetNavigationRecovery(victim); ResetSelfDefense(victim);
+    }
     int attacker = GetClientOfUserId(event.GetInt("attacker"));
     if (victim > 0 && attacker != victim) {
         Reward(attacker, "kill");

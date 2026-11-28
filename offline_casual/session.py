@@ -6,10 +6,11 @@ import random
 import re
 import signal
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 from .keyvalues import dumps, parse
-from .profiles import pool_config, difficulty_config
+from .profiles import pool_config, difficulty_config, kit_catalog
 from .catalog import load_candidates, weapon_config
 from .lifecycle import server_operation, assert_stopped
 
@@ -106,10 +107,18 @@ def _install(root, save, tf2=None, plugin=None):
     if not plugin.is_file():
         raise ValueError('Build offline_casual.smx first; see scripts/build.py')
     relative_base = 'tf/addons/sourcemod/'
+    rare_spy_path = PROJECT/'configs/rare-spy.json'
+    rare_spy = json.loads(rare_spy_path.read_text(encoding='utf-8'))
+    if not isinstance(rare_spy, dict):
+        raise ValueError('configs/rare-spy.json: expected an object')
     files = {
         relative_base+'plugins/offline_casual.smx': plugin.read_bytes(),
-        relative_base+'configs/offline_casual/profiles.cfg': dumps(pool_config(save.pool())).encode(),
+        relative_base+'configs/offline_casual/profiles.cfg':
+            dumps(pool_config(save.pool(), use_player_names=True, rare_spy=rare_spy)).encode(),
+        relative_base+'configs/offline_casual/bot_kits.cfg': dumps(kit_catalog()).encode(),
         relative_base+'configs/navbot/tf/bot_difficulty.custom.cfg': dumps(difficulty_config()).encode(),
+        relative_base+'configs/navbot/tf/settings.custom.cfg':
+            (PROJECT/'configs/navbot-tf-offline.cfg').read_bytes(),
         relative_base+'configs/offline_casual/weapons.cfg': dumps(weapon_config(load_candidates(
             PROJECT/'third_party/randomizer/weapons.cfg'))).encode(),
     }
@@ -181,6 +190,45 @@ def launch(root: Path, settings: dict, state: Path):
         return _launch(root, settings, state)
 
 
+def install_curated_navigation(root: Path, map_name: str):
+    """Seed the SDK's own NavBot cache for supported map revisions."""
+    pack = PROJECT/'configs/navbot-maps'
+    manifest = pack/f'{map_name}.json'
+    if not (root/'.offline-casual-native-server.json').is_file() or not manifest.is_file():
+        return
+    metadata = json.loads(manifest.read_text())
+    bsp = root/'tf/maps'/f'{map_name}.bsp'
+    if not bsp.is_file():
+        return
+    with bsp.open('rb') as stream:
+        if stream.read(4) != b'VBSP':
+            return
+        stream.seek(1032)  # Source BSP header: map revision after 64 lump records.
+        revision = stream.read(4)
+    if len(revision) != 4 or int.from_bytes(revision, 'little', signed=True) != metadata['bsp_revision']:
+        return
+
+    filename = f'{map_name}.smnav'
+    relative = f'tf/addons/sourcemod/data/navbot/tf/{filename}'
+    target = _target(root, relative)
+    if target.is_symlink():
+        return
+    if target.exists():
+        previous = target.read_bytes()
+        if _sha(previous) != metadata['generated_mesh_sha256']:
+            return  # This also leaves the already installed pack alone.
+        backup = _target(root, relative + '.before-engineer-waypoints')
+        if not backup.exists() and not backup.is_symlink():
+            with backup.open('xb') as stream:
+                stream.write(previous)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        output = Path(folder)/filename
+        output.write_bytes((pack/filename).read_bytes())
+        output.replace(target)
+
+
 def _launch(root, settings, state):
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
@@ -198,6 +246,7 @@ def _launch(root, settings, state):
     lock = root/'.offline-casual-running'
     lock.mkdir()  # Prevent two managed servers using the same configs and logs.
     try:
+        install_curated_navigation(root, settings['map'])
         payload = dumps({'OfflineCasualSession': settings}).encode()
         config_path.write_bytes(payload)
         manifest['files'][rel] = _sha(payload)
@@ -205,11 +254,17 @@ def _launch(root, settings, state):
         executable = server_executable(root)
         command = [str(executable), '-game', 'tf', '-insecure', '-nohltv', '-norestart',
                    '-ip', '127.0.0.1', '-port', '27015', '-maxplayers', str(settings['maxplayers']),
-                   '+sv_lan', '1', '+sv_cheats', '1', '+map', settings['map']]
+                   '+sv_lan', '1', '+sv_cheats', '1', '+net_usesocketsforloopback', '1', '+map', settings['map']]
         environment = os.environ.copy()
         if executable.name == 'srcds_linux64':
+            environment.setdefault('SteamEnv', '1')
             # Direct-binary fallback has no Valve shell wrapper to set this.
             paths = [str(root/'bin/linux64'), str(root/'bin')]
+            if (root/'.offline-casual-native-server.json').is_file():
+                # The SDK bootstrap can fold mixed-case search paths when
+                # argv[0] contains spaces. Run it relative to the server cwd.
+                command[0] = './srcds_linux64'
+                paths = ['bin/linux64', 'bin']
             if environment.get('LD_LIBRARY_PATH'): paths.append(environment['LD_LIBRARY_PATH'])
             environment['LD_LIBRARY_PATH'] = os.pathsep.join(paths)
         with (state/'server.log').open('ab') as log:

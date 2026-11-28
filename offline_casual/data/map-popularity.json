@@ -1,0 +1,19 @@
+{
+  "checked_at": "2026-11-13",
+  "metric": "historical_peak_concurrent_players",
+  "scope": "Valve, community and competitive servers combined; different peak dates",
+  "warning": "Historical popularity proxy only. These are NOT Casual matchmaking probabilities. Daily averages are unavailable on teamwork.tf. Unobserved maps keep baseline weight 1.",
+  "formula": "1 + min(4, sqrt(peak_players / 400)); renormalize over checked installed maps only",
+  "maps": {
+    "ctf_2fort": {"peak_players": 4641, "peak_date": "2025-03-08", "source": "https://teamwork.tf/community/map-stats/map/ctf_2fort"},
+    "cp_dustbowl": {"peak_players": 1560, "peak_date": "2023-08-26", "source": "https://teamwork.tf/community/map-stats/map/cp_dustbowl"},
+    "pl_badwater": {"peak_players": 1556, "peak_date": "2022-09-10", "source": "https://teamwork.tf/community/map-stats/map/pl_badwater"},
+    "pl_upward": {"peak_players": 1485, "peak_date": "2023-08-27", "source": "https://teamwork.tf/community/map-stats/map/pl_upward"},
+    "koth_harvest_final": {"peak_players": 978, "peak_date": "2024-01-10", "source": "https://teamwork.tf/community/map-stats/map/koth_harvest_final"}
+  },
+  "other_sources_checked": [
+    {"source": "https://enum.gg/games/tf2/maps", "finding": "30-day server-time sample covers only 9 community servers, unsuitable for estimating Valve Casual odds"},
+    {"source": "https://tf2esports.com/maps/", "finding": "competitive match logs, unsuitable for estimating Casual odds"},
+    {"source": "https://teamwork.tf/community/map-stats", "finding": "history disabled and daily averages zero; peaks remain readable"}
+  ]
+}

@@ -16,6 +16,12 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('discover')
     sub.add_parser('profile')
+    sub.add_parser('matches', help='Show recent local match results and earned rewards')
+    native = sub.add_parser('native', help='Open the separate TF2 SDK client and prepare matches from its Casual menu')
+    native.add_argument('--tf2', type=Path)
+    native.add_argument('--sdk-runtime', type=Path)
+    native.add_argument('--sdk-source', type=Path)
+    native.add_argument('--server', type=Path)
     gui = sub.add_parser('gui')
     gui.add_argument('--auto-play', action='store_true', help='Prepare the server and start automatically using saved settings')
     prepare = sub.add_parser('prepare', help='Automatically prepare the local server and required addons')
@@ -75,7 +81,11 @@ def main(argv=None):
         return
     save = Save(args.state/'profile.sqlite3')
     try:
-        if args.command == 'stop':
+        if args.command == 'native':
+            from .native_client import run_native
+            run_native(args.state, save, client=args.tf2, runtime=args.sdk_runtime, sdk=args.sdk_source, server=args.server)
+            result = {'native_client_exit': 0}
+        elif args.command == 'stop':
             from .lifecycle import stop_server
             from .session import check_server
             from .setup_runtime import default_server
@@ -95,6 +105,7 @@ def main(argv=None):
             result = cache_tf2_data(args.tf2, args.destination)
         elif args.command == 'discover': result = discover()
         elif args.command == 'profile': result = save.summary()
+        elif args.command == 'matches': result = save.matches()
         elif args.command == 'import-local':
             result = inspect_profile(args.tf2)
             save.put('local_import', result)

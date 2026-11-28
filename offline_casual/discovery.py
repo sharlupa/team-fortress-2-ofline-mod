@@ -51,7 +51,8 @@ def inspect_profile(tf2: Path):
     config = tf2/'tf/cfg/config.cfg'
     if config.is_file():
         # Only harmless numeric preferences. Never execute cfg or copy secrets.
-        allowed = r'(sensitivity|volume|fov_desired|fps_max|cl_autoreload)'
+        allowed = (r'(sensitivity|volume|fov_desired|viewmodel_fov|fps_max|cl_autoreload|'
+                   r'tf_training_has_prompted_for_(?:training|offline_practice|forums|options|loadout))')
         for line in config.read_text(encoding='utf-8', errors='replace').splitlines():
             match = re.fullmatch(r'\s*' + allowed + r'\s+"?([0-9]+(?:\.[0-9]+)?)"?\s*', line)
             if match:

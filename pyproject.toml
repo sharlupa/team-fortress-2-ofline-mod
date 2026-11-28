@@ -14,7 +14,7 @@ dependencies = []
 offline-casual = "offline_casual.cli:main"
 
 [tool.setuptools.package-data]
-offline_casual = ["data/*.json"]
+offline_casual = ["data/*.json", "data/*.vmt", "data/*.vtf"]
 
 [tool.setuptools.packages.find]
 include = ["offline_casual*"]

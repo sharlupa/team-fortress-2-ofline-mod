@@ -1,6 +1,15 @@
 {
   "disclaimer": "Local simulation only. These weights are project settings, NOT official TF2 probabilities.",
   "starting_coins": 500,
+  "starting_player_armory": false,
+  "native_timed_drops": {"minutes": 30, "daily_cap": 10},
+  "native_prices": {"case": 25, "key": 50, "weapon": 50, "taunt": 150},
+  "native_case_table": [
+    {"quality": "Unique", "weight": 80},
+    {"quality": "Strange", "weight": 18},
+    {"quality": "Unusual", "weight": 1, "particle": 13},
+    {"quality": "Unusual", "weight": 1, "particle": 14}
+  ],
   "products": {
     "key": {"name": "Локальный ключ", "price": 50, "kind": "key"},
     "case": {"name": "Локальный кейс №1", "price": 25, "kind": "case"},

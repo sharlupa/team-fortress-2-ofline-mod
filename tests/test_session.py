@@ -166,6 +166,7 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(arguments[arguments.index('-ip')+1], '127.0.0.1')
             self.assertEqual(arguments[arguments.index('+sv_lan')+1], '1')
             self.assertEqual(arguments[arguments.index('+sv_cheats')+1], '1')
+            self.assertEqual(arguments[arguments.index('+net_usesocketsforloopback')+1], '1')
         finally:
             if process.poll() is None: terminate_server(process); process.wait(timeout=5)
             clear_lock(lock)
@@ -185,8 +186,52 @@ class ConfigTests(unittest.TestCase):
         pool = generate_pool(440)
         self.assertEqual(pool, generate_pool(440))
         self.assertNotEqual(pool, generate_pool(441))
-        self.assertEqual(len({p['name'] for p in pool}), 256)
+        self.assertEqual(len({p['name'].casefold() for p in pool}), 512)
+        self.assertTrue(all(len(p['name'].encode('utf-8')) <= 31 for p in pool))
         self.assertGreater(len({p['preferred_class'] for p in pool}), 8)
+
+    def test_bot_style_is_exported_and_missing_style_uses_objective_default(self):
+        modern, legacy = generate_pool(440, 32)[:2]
+        modern['style'] = 'social'
+        legacy.pop('style')
+        exported = pool_config([modern, legacy])['OfflineCasualProfiles']
+        self.assertEqual(exported[str(modern['id'])]['style'], 'social')
+        self.assertEqual(exported[str(legacy['id'])]['style'], 'objective')
+
+    def test_rare_spy_keeps_configured_identity_and_fixed_loadout(self):
+        pool = generate_pool(440)
+        settings = {'name': 'Клоун Шпион', 'chance_per_10000': 0}
+        profiles = pool_config(pool, use_player_names=True, rare_spy=settings)['OfflineCasualProfiles']
+        self.assertEqual(len(profiles), 513)
+        spy = profiles['rare_spy']
+        self.assertEqual(spy['name'], settings['name'])
+        self.assertEqual(spy['chance_per_10000'], 0)
+        self.assertEqual(spy['class'], 'spy')
+        self.assertEqual(list(spy['loadouts']), ['8'])
+        self.assertEqual(spy['loadouts']['8']['weapons'].split(','), ['61', '735', '1071', '59'])
+        with self.assertRaises(ValueError):
+            pool_config(pool, rare_spy={**settings, 'name': pool[0]['name']})
+
+    def test_each_bot_has_stable_compatible_kits_after_a_class_switch(self):
+        from offline_casual.profiles import CLASSES, ARCHETYPES, class_loadouts
+        pool = generate_pool(440)
+        config = pool_config(pool)['OfflineCasualProfiles']
+        varied_stock = 0
+        for profile in pool:
+            kits = config[str(profile['id'])]['loadouts']
+            self.assertEqual(kits, class_loadouts(profile))
+            self.assertEqual(set(kits), {str(i) for i in range(1,10)})
+            for class_id, role in enumerate(CLASSES,1):
+                kit = kits[str(class_id)]
+                pair = (kit['archetype'], list(map(int,kit['weapons'].split(','))))
+                self.assertIn(pair, ARCHETYPES[role])
+                if role == profile['preferred_class']:
+                    if profile['archetype'] != 'stock':
+                        self.assertEqual(pair, (profile['archetype'], profile['weapons']))
+                    elif pair[0] != 'stock':
+                        varied_stock += 1
+                    self.assertEqual(kit['weapons'], config[str(profile['id'])]['weapons'])
+        self.assertGreater(varied_stock, 0)
 
     def test_skill_changes_reaction_and_decisions(self):
         groups = list(difficulty_config()['BotDifficultyProfiles'].values())
@@ -195,10 +240,17 @@ class ConfigTests(unittest.TestCase):
         self.assertGreater(groups[-1]['game_awareness'], groups[0]['game_awareness'])
         self.assertGreaterEqual(float(groups[-1]['minrecognitiontime']), .20)
 
+    def test_market_gardener_kit_is_reserved_for_experienced_profiles(self):
+        from offline_casual.profiles import class_loadouts
+        pool = generate_pool(440, 512)
+        gardeners = [profile for profile in pool if class_loadouts(profile)['3']['archetype'] == 'gardener']
+        self.assertTrue(gardeners)
+        self.assertTrue(all(profile['skill'] >= 8 for profile in gardeners))
+
     def test_keyvalues_roundtrip_and_rejects_malformed(self):
         text = keyvalues.dumps(pool_config(generate_pool(440)))
         parsed = keyvalues.parse(text)
-        self.assertEqual(len(parsed['OfflineCasualProfiles']), 256)
+        self.assertEqual(len(parsed['OfflineCasualProfiles']), 512)
         for invalid in ('"a" {', '"a" "unterminated', '"a" "x" "a" "y"', '#include evil', '}'):
             with self.assertRaises(ValueError): keyvalues.parse(invalid)
 

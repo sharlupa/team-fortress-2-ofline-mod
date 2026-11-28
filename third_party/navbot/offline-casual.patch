@@ -1,0 +1,695 @@
+diff --git a/AMBuildScript b/AMBuildScript
+index 05c1da1..4a30d0e 100644
+--- a/AMBuildScript
++++ b/AMBuildScript
+@@ -263,6 +263,7 @@ class ExtensionConfig(object):
+     if have_gcc:
+       cxx.cxxflags += [
+         '-Wno-class-memaccess',
++        '-Wno-volatile',
+         '-Wno-packed-not-aligned',
+         '-Wno-sign-compare',
+         '-Wno-uninitialized',
+diff --git a/AMBuilder b/AMBuilder
+index 5f19d32..ff77644 100644
+--- a/AMBuilder
++++ b/AMBuilder
+@@ -89,6 +89,9 @@ for sdk_name in Extension.sdks:
+ 
+     binary = Extension.HL2ExtConfig(project, builder, cxx, projectName + '.ext.' + sdk['extension'], sdk)
+     binary.compiler.cxxincludes += includesDirs
++    if sdk['name'] == 'tf2' and cxx.target.platform == 'linux':
++      # tier1 references KeyValuesSystem after the SDK's shared-library flags.
++      binary.compiler.linkflags.insert(0, '-Wl,--no-as-needed')
+     # fixes a compile error due to missing include
+     binary.compiler.defines += [ 'RAD_TELEMETRY_DISABLED', 'NOMINMAX' ]
+   
+diff --git a/extension/bot/interfaces/movement.cpp b/extension/bot/interfaces/movement.cpp
+index 6af81a4..35fef37 100644
+--- a/extension/bot/interfaces/movement.cpp
++++ b/extension/bot/interfaces/movement.cpp
+@@ -5,6 +5,7 @@
+ #include <sdkports/debugoverlay_shared.h>
+ #include <sdkports/sdk_entityoutput.h>
+ #include <bot/interfaces/playercontrol.h>
++#include <bot/interfaces/sensor.h>
+ #include <bot/basebot.h>
+ #include <navmesh/nav_mesh.h>
+ #include <navmesh/nav_area.h>
+@@ -432,6 +433,16 @@ void IMovement::MoveTowards(const Vector& pos, const int weight)
+ 	float ahead = to.Dot(forward);
+ 	float side = to.Dot(right);
+ 
++	// Normal travel must regain the path after a harmless scan. A stronger
++	// combat, damage, support or ladder look still wins when it is active.
++	if (weight == MOVEWEIGHT_NAVIGATOR && IsOnGround() && distancetogoal > 32.0f &&
++		!me->GetSensorInterface()->GetPrimaryKnownThreat(ISensor::ONLY_VISIBLE_THREATS))
++	{
++		const auto priority = ahead < -0.25f ? IPlayerController::LOOK_ALERT : IPlayerController::LOOK_INTERESTING;
++		const Vector eyes = me->GetEyeOrigin();
++		input->AimAt(Vector(pos.x, pos.y, eyes.z), priority, 0.18f, "Looking where I am running.");
++	}
++
+ 	constexpr float epsilon = 0.25f;
+ 
+ 	if (me->IsDebugging(BOTDEBUG_MOVEMENT))
+diff --git a/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.cpp b/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.cpp
+index 2a92142..c966414 100644
+--- a/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.cpp
++++ b/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.cpp
+@@ -1,4 +1,5 @@
+ #include NAVBOT_PCH_FILE
++#include <bot/tf2/tf2bot_utils.h>
+ #include <extension.h>
+ #include <util/librandom.h>
+ #include <util/helpers.h>
+@@ -199,10 +200,31 @@ TaskResult<CTF2Bot> CTF2BotEngineerBuildObjectTask::OnTaskUpdate(CTF2Bot* bot)
+ 
+ 	if (m_reachedGoal)
+ 	{
++		const bool automaticSentry = !m_waypoint && m_type == OBJECT_SENTRYGUN;
+ 		if (m_giveupTimer.IsElapsed())
+ 		{
++			if (automaticSentry)
++				tf2botutils::RememberFailedEngineerSite(bot, m_goal);
+ 			return Done("Giving up after many failed build attempts!");
+ 		}
++		if (automaticSentry && !m_waitForPlacementAim.HasStarted())
++		{
++			const Vector& location = bot->GetAbsOrigin();
++			if (!m_alignPlacement.IsElapsed() && (location - m_goal).AsVector2D().LengthSqr() > 22.0f * 22.0f)
++			{
++				bot->GetMovementInterface()->MoveTowards(m_goal, IMovement::MOVEWEIGHT_NAVIGATOR);
++				return Continue();
++			}
++			if (!tf2botutils::ChooseEngineerBuildFacing(bot, location, true, m_lookangles))
++			{
++				tf2botutils::RememberFailedEngineerSite(bot, m_goal);
++				return Done("The reachable stance has no surveyed firing lane.");
++			}
++			bot->GetControlInterface()->AimAt(m_lookangles, IPlayerController::LOOK_PRIORITY, 1.25f,
++				"Checking my sentry's placement.");
++			m_waitForPlacementAim.Start(1.25f);
++			m_strafeTimer.Start(2.0f);
++		}
+ 
+ 		// move randomly while trying to place
+ 		if (m_strafeTimer.IsElapsed())
+@@ -258,7 +280,19 @@ TaskResult<CTF2Bot> CTF2BotEngineerBuildObjectTask::OnTaskUpdate(CTF2Bot* bot)
+ 
+ 			if (classname != nullptr && classname[0] != '\0' && strcasecmp(classname, "tf_weapon_builder") == 0)
+ 			{
+-				bot->GetControlInterface()->PressAttackButton();
++				bool approved = true;
++				if (automaticSentry)
++				{
++					CBaseEntity* preview = nullptr;
++					int placementState = -1;
++					entprops->GetEntPropEnt(weapon, Prop_Send, "m_hObjectBeingBuilt", nullptr, &preview);
++					entprops->GetEntProp(weapon, Prop_Send, "m_iBuildState", placementState);
++					constexpr int placingValid = 2; // TF2's BS_PLACING
++					approved = placementState == placingValid && preview &&
++						tf2botutils::EngineerSentryHasCoverage(bot, UtilHelpers::getEntityOrigin(preview));
++				}
++				if (approved && (m_waitForPlacementAim.IsElapsed() || bot->GetControlInterface()->IsAimOnTarget()))
++					bot->GetControlInterface()->PressAttackButton();
+ 			}
+ 			else
+ 			{
+@@ -343,6 +377,17 @@ TaskEventResponseResult<CTF2Bot> CTF2BotEngineerBuildObjectTask::OnMoveToSuccess
+ 	else
+ 	{
+ 		m_strafeTimer.Start(2.0f);
++		QAngle facing;
++		if (!m_waypoint && m_type == OBJECT_SENTRYGUN)
++		{
++			m_alignPlacement.Start(1.15f);
++		}
++		else if (!m_waypoint && tf2botutils::ChooseEngineerBuildFacing(bot, bot->GetAbsOrigin(), false, facing))
++		{
++			bot->GetControlInterface()->AimAt(facing, IPlayerController::LOOK_PRIORITY, 1.25f,
++				"Placing my building on its checked footprint.");
++			m_waitForPlacementAim.Start(1.25f);
++		}
+ 		bot->GetMovementInterface()->DoCounterStrafe(0.2f);
+ 	}
+ 
+diff --git a/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.h b/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.h
+index e8e48a9..89d29bd 100644
+--- a/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.h
++++ b/extension/bot/tf2/tasks/engineer/tf2bot_engineer_build_object.h
+@@ -44,6 +44,8 @@ private:
+ 	QAngle m_lookangles;
+ 	CountdownTimer m_giveupTimer;
+ 	CountdownTimer m_strafeTimer;
++	CountdownTimer m_waitForPlacementAim;
++	CountdownTimer m_alignPlacement;
+ 	CMeshNavigator m_nav;
+ 	eObjectType m_type;
+ 	std::string m_taskname;
+diff --git a/extension/bot/tf2/tasks/engineer/tf2bot_engineer_nest.cpp b/extension/bot/tf2/tasks/engineer/tf2bot_engineer_nest.cpp
+index 2e86bfd..2a6cc4a 100644
+--- a/extension/bot/tf2/tasks/engineer/tf2bot_engineer_nest.cpp
++++ b/extension/bot/tf2/tasks/engineer/tf2bot_engineer_nest.cpp
+@@ -462,15 +462,14 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 			}
+ 			else
+ 			{
+-				return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_TELEPORTER_ENTRANCE, buildarea->GetRandomPoint());
++				return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_TELEPORTER_ENTRANCE, buildarea->GetCenter());
+ 			}
+ 		}
+ 	}
+-	else
+ 	{
+-		// entrance is built
+-
+-		if (role == TeamFortress2::TeamRoles::TEAM_ROLE_ATTACKERS && !m_myexit && CBaseBot::s_botrng.GetRandomChance(35))
++		// A map without a usable entrance still needs a sentry.
++		if (m_myentrance && role == TeamFortress2::TeamRoles::TEAM_ROLE_ATTACKERS && !m_myexit &&
++			CBaseBot::s_botrng.GetRandomChance(35))
+ 		{
+ 			// bots on attack roles have a random chance to priorize upgrading their teleporter entrance before building anything else
+ 			tfentities::HBaseObject object(m_myentrance);
+@@ -514,7 +513,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 					else
+ 					{
+ 						m_sentryWaypoint = nullptr;
+-						m_sentryBuildPos = buildarea->GetRandomPoint();
++						m_sentryBuildPos = buildarea->GetCenter();
+ 					}
+ 				}
+ 				else
+@@ -531,6 +530,14 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 				}
+ 			}
+ 
++			if (!m_sentryWaypoint)
++			{
++				// Establish coverage before committing to support buildings.
++				// If placement fails, score a fresh set next time.
++				m_findNewNestPos = true;
++				return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_SENTRYGUN, m_sentryBuildPos);
++			}
++
+ 			// Priorize the teleporter exit
+ 			if (!m_myexit)
+ 			{
+@@ -542,7 +549,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 					}
+ 					else
+ 					{
+-						return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_TELEPORTER_EXIT, buildarea->GetRandomPoint());
++						return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_TELEPORTER_EXIT, buildarea->GetCenter());
+ 					}
+ 				}
+ 				else // failed to find a spot to build a tele exit, just build the sentry
+@@ -568,7 +575,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 					}
+ 					else
+ 					{
+-						return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_DISPENSER, buildarea->GetRandomPoint());
++						return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_DISPENSER, buildarea->GetCenter());
+ 					}
+ 				}
+ 
+@@ -597,7 +604,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 					}
+ 					else
+ 					{
+-						return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_DISPENSER, buildarea->GetRandomPoint());
++						return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_DISPENSER, buildarea->GetCenter());
+ 					}
+ 				}
+ 				else if (m_mysentry)
+@@ -620,7 +627,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetBuildTask(CTF2Bot* me)
+ 			}
+ 			else
+ 			{
+-				return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_TELEPORTER_EXIT, buildarea->GetRandomPoint());
++				return new CTF2BotEngineerBuildObjectTask(CTF2BotEngineerBuildObjectTask::OBJECT_TELEPORTER_EXIT, buildarea->GetCenter());
+ 			}
+ 		}
+ 	}
+@@ -745,7 +752,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetMoveBuildingsTask(CTF2Bot* me)
+ 							m_sentryWaypoint = nullptr;
+ 						}
+ 
+-						m_sentryBuildPos = buildarea->GetRandomPoint();
++						m_sentryBuildPos = buildarea->GetCenter();
+ 						return new CTF2BotEngineerMoveObjectTask(m_mysentry, m_sentryBuildPos, true);
+ 					}
+ 				}
+@@ -794,7 +801,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetMoveBuildingsTask(CTF2Bot* me)
+ 					}
+ 					else
+ 					{
+-						return new CTF2BotEngineerMoveObjectTask(m_mydispenser, buildarea->GetRandomPoint(), true);
++						return new CTF2BotEngineerMoveObjectTask(m_mydispenser, buildarea->GetCenter(), true);
+ 					}
+ 				}
+ 				else
+@@ -869,7 +876,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetMoveBuildingsTask(CTF2Bot* me)
+ 						}
+ 						else
+ 						{
+-							return new CTF2BotEngineerMoveObjectTask(m_myentrance, buildarea->GetRandomPoint(), true);
++							return new CTF2BotEngineerMoveObjectTask(m_myentrance, buildarea->GetCenter(), true);
+ 						}
+ 					}
+ 				}
+@@ -899,7 +906,7 @@ AITask<CTF2Bot>* CTF2BotEngineerNestTask::GetMoveBuildingsTask(CTF2Bot* me)
+ 					}
+ 					else
+ 					{
+-						return new CTF2BotEngineerMoveObjectTask(m_myexit, buildarea->GetRandomPoint(), true);
++						return new CTF2BotEngineerMoveObjectTask(m_myexit, buildarea->GetCenter(), true);
+ 					}
+ 				}
+ 			}
+diff --git a/extension/bot/tf2/tf2bot_utils.cpp b/extension/bot/tf2/tf2bot_utils.cpp
+index e51dbc3..78277b4 100644
+--- a/extension/bot/tf2/tf2bot_utils.cpp
++++ b/extension/bot/tf2/tf2bot_utils.cpp
+@@ -500,7 +500,8 @@ bool tf2botutils::GetSentrySearchStartPosition(CTF2Bot* bot, Vector& spot)
+ 
+ 		if (flag)
+ 		{
+-			spot = tf2lib::GetFlagPosition(flag->GetIServerEntity()->GetBaseEntity());
++			const tfentities::HCaptureFlag home(flag);
++			spot = home.IsHome() ? home.GetPosition() : home.GetReturnPosition();
+ 			return true;
+ 		}
+ 
+@@ -510,15 +511,28 @@ bool tf2botutils::GetSentrySearchStartPosition(CTF2Bot* bot, Vector& spot)
+ 	else if (gm == TeamFortress2::GameModeType::GM_ADCP || gm == TeamFortress2::GameModeType::GM_CP || gm == TeamFortress2::GameModeType::GM_PL ||
+ 		gm == TeamFortress2::GameModeType::GM_PL_RACE || gm == TeamFortress2::GameModeType::GM_KOTH)
+ 	{
++		auto mod = CTeamFortress2Mod::GetTF2Mod();
++		if (gm == TeamFortress2::GameModeType::GM_PL || gm == TeamFortress2::GameModeType::GM_PL_RACE)
++		{
++			const bool redFirst = gm == TeamFortress2::GameModeType::GM_PL_RACE &&
++				bot->GetMyTFTeam() == TeamFortress2::TFTeam::TFTeam_Red;
++			CBaseEntity* cart = redFirst ? mod->GetREDPayload() : mod->GetBLUPayload();
++			if (!cart)
++				cart = redFirst ? mod->GetBLUPayload() : mod->GetREDPayload();
++			if (cart)
++			{
++				spot = UtilHelpers::getWorldSpaceCenter(cart);
++				return true;
++			}
++		}
+ 		std::vector<CBaseEntity*> points;
+ 		points.reserve(MAX_CONTROL_POINTS);
+-		auto mod = CTeamFortress2Mod::GetTF2Mod();
+ 		mod->CollectControlPointsToAttack(bot->GetMyTFTeam(), points);
+ 		mod->CollectControlPointsToDefend(bot->GetMyTFTeam(), points);
+ 
+ 		if (points.empty())
+ 		{
+-			if (gm == TeamFortress2::GameModeType::GM_CP)
++			if (gm == TeamFortress2::GameModeType::GM_CP || gm == TeamFortress2::GameModeType::GM_KOTH)
+ 			{
+ 				CBaseEntity* neutralPoint = mod->FindNeutralControlPoint();
+ 
+@@ -533,7 +547,10 @@ bool tf2botutils::GetSentrySearchStartPosition(CTF2Bot* bot, Vector& spot)
+ 			return true;
+ 		}
+ 
+-		CBaseEntity* pEntity = librandom::utils::GetRandomElementFromVector<CBaseEntity*>(points);
++		CBaseEntity* pEntity = *std::min_element(points.begin(), points.end(), [bot](CBaseEntity* a, CBaseEntity* b) {
++			return (UtilHelpers::getWorldSpaceCenter(a) - bot->GetAbsOrigin()).LengthSqr() <
++				(UtilHelpers::getWorldSpaceCenter(b) - bot->GetAbsOrigin()).LengthSqr();
++		});
+ 
+ 		spot = UtilHelpers::getWorldSpaceCenter(pEntity);
+ 
+@@ -596,6 +613,272 @@ float tf2botutils::GetSentrySearchMaxRange(bool isWaypointSearch)
+ 	}
+ }
+ 
++// Rank live nav areas by the job of the building, then validate the short
++// list against the world and the engineer's actual path to the area.
++enum class EngineerSite { Sentry, Dispenser, Entrance, Exit };
++
++static bool ClearEngineerLine(const Vector& start, const Vector& end)
++{
++	CTraceFilterWorldAndPropsOnly filter;
++	trace_t hit;
++	trace::line(start, end, MASK_SHOT, &filter, hit);
++	return !hit.DidHit();
++}
++
++static bool CheckBuildFootprint(CTF2Bot* bot, const Vector& stand, const Vector& direction, Vector& building)
++{
++	const Vector projected = stand + direction * 62.0f;
++	CTraceFilterWorldAndPropsOnly filter;
++	trace_t hit;
++	trace::line(projected + Vector(0.0f, 0.0f, 30.0f), projected - Vector(0.0f, 0.0f, 27.0f),
++		MASK_PLAYERSOLID, &filter, hit);
++	if (!hit.DidHit() || hit.startsolid || hit.plane.normal.z < 0.95f)
++		return false;
++	if (std::abs(hit.endpos.z - stand.z) > 16.0f)
++		return false;
++
++	building = hit.endpos + Vector(0.0f, 0.0f, 2.0f);
++	trace::hull(building, building, Vector(-25.0f, -25.0f, 0.0f), Vector(25.0f, 25.0f, 68.0f),
++		MASK_PLAYERSOLID, bot->GetEntity(), COLLISION_GROUP_NONE, hit);
++	return !hit.DidHit();
++}
++
++static float EngineerSentryCoverage(const Vector& location, const Vector& objective)
++{
++	const Vector eye = location + Vector(0.0f, 0.0f, 42.0f);
++	const Vector target = objective + Vector(0.0f, 0.0f, 32.0f);
++	if ((target - eye).LengthSqr() > 1100.0f * 1100.0f)
++		return 0.0f;
++	Vector approach = location - objective;
++	approach.z = 0.0f;
++	approach.NormalizeInPlace();
++	const Vector side(-approach.y, approach.x, 0.0f);
++	float score = ClearEngineerLine(eye, target) ? 5.0f : 0.0f;
++	for (const Vector& lane : {target + approach * 110.0f, target + side * 112.0f, target - side * 112.0f})
++	{
++		if (ClearEngineerLine(target, lane) && ClearEngineerLine(eye, lane))
++			score += 1.0f;
++	}
++	return score;
++}
++
++bool tf2botutils::EngineerSentryHasCoverage(CTF2Bot* bot, const Vector& location)
++{
++	Vector objective;
++	return GetSentrySearchStartPosition(bot, objective) && EngineerSentryCoverage(location, objective) > 0.0f;
++}
++
++struct FailedEngineerSite
++{
++	const CBaseEntity* owner = nullptr;
++	float time = -30.0f;
++	Vector position;
++};
++static FailedEngineerSite& GetFailedEngineerSite(CTF2Bot* bot)
++{
++	static std::vector<FailedEngineerSite> sites;
++	sites.resize(static_cast<size_t>(gpGlobals->maxClients) + 1);
++	return sites[bot->GetIndex()];
++}
++
++void tf2botutils::RememberFailedEngineerSite(CTF2Bot* bot, const Vector& position)
++{
++	auto& site = GetFailedEngineerSite(bot);
++	site.owner = bot->GetEntity();
++	site.time = gpGlobals->curtime;
++	site.position = position;
++}
++
++static bool PickEngineerFacing(CTF2Bot* bot, const Vector& stand, const Vector& objective, bool sentry,
++	QAngle& angles, Vector& building, float& coverage)
++{
++	Vector forward = objective - stand;
++	forward.z = 0.0f;
++	if (forward.NormalizeInPlace() < 1.0f)
++		forward.Init(1.0f, 0.0f, 0.0f);
++	const float yaw = RAD2DEG(atan2f(forward.y, forward.x));
++	float best = -1.0f;
++	const std::array turns{0.0f, 40.0f, -40.0f, 90.0f, -90.0f, 180.0f};
++	for (float turn : turns)
++	{
++		Vector look;
++		const QAngle facing(0.0f, yaw + turn, 0.0f);
++		AngleVectors(facing, &look);
++		Vector box;
++		if (!CheckBuildFootprint(bot, stand, look, box))
++			continue;
++
++		float value = sentry ? EngineerSentryCoverage(box, objective) : 1.0f;
++		if (value == 0.0f)
++			continue;
++
++		value -= std::abs(turn) * 0.001f;
++		if (value > best)
++		{
++			best = value;
++			angles = facing;
++			building = box;
++		}
++		if (!sentry)
++			break;
++	}
++	coverage = best;
++	return best >= 0.0f;
++}
++
++bool tf2botutils::ChooseEngineerBuildFacing(CTF2Bot* bot, const Vector& stand, bool sentry, QAngle& angle)
++{
++	Vector objective;
++	if (!GetSentrySearchStartPosition(bot, objective))
++		return false;
++	Vector box;
++	float coverage;
++	return PickEngineerFacing(bot, stand, objective, sentry, angle, box, coverage);
++}
++
++static CTFNavArea* SelectEngineerBuildArea(CTF2Bot* bot, const Vector& anchor, float maxRange, EngineerSite kind)
++{
++	// The nest checks prerequisites each update. Limit failed searches
++	// for a role without keeping stale nav-area pointers across maps.
++	struct Attempt
++	{
++		float time = -10.0f;
++		const CBaseEntity* owner = nullptr;
++		Vector anchor;
++	};
++	static std::vector<std::array<Attempt, 4>> recent;
++	recent.resize(static_cast<size_t>(gpGlobals->maxClients) + 1);
++	auto& attempt = recent[bot->GetIndex()][static_cast<size_t>(kind)];
++	const float now = gpGlobals->curtime;
++	if (attempt.owner == bot->GetEntity() && now >= attempt.time && now - attempt.time < 2.0f &&
++		(anchor - attempt.anchor).LengthSqr() < 96.0f * 96.0f)
++		return nullptr;
++	attempt.time = now;
++	attempt.owner = bot->GetEntity();
++	attempt.anchor = anchor;
++
++	const int team = static_cast<int>(bot->GetMyTFTeam());
++	auto* start = static_cast<CTFNavArea*>(bot->GetLastKnownNavArea());
++	if (!start)
++		start = static_cast<CTFNavArea*>(TheNavMesh->GetNearestNavArea(bot->GetAbsOrigin(), 200.0f));
++	if (!start)
++		return nullptr;
++
++	// Search outward from the builder. Starting at the objective can pick
++	// the other side of a one-way drop, locked door, or spawn exit.
++	const float travelLimit = std::min(9000.0f, (anchor - start->GetCenter()).Length() * 1.6f + maxRange + 900.0f);
++	CTF2EngineerBuildableAreaCollector collector(bot, start, travelLimit);
++	collector.Execute();
++	const bool sentry = kind == EngineerSite::Sentry;
++	const bool entrance = kind == EngineerSite::Entrance;
++	const auto mode = CTeamFortress2Mod::GetTF2Mod()->GetCurrentGameMode();
++	const float sentryRange = mode == TeamFortress2::GameModeType::GM_CTF ? 220.0f : 365.0f;
++	const float preferredDistance = sentry ? sentryRange : entrance ? 255.0f : 175.0f;
++
++	Vector rear(0.0f, 0.0f, 0.0f);
++	if (CBaseEntity* spawn = tf2lib::GetFirstValidSpawnPointForTeam(bot->GetMyTFTeam()))
++	{
++		rear = UtilHelpers::getEntityOrigin(spawn) - anchor;
++		rear.z = 0.0f;
++		rear.NormalizeInPlace();
++	}
++
++	std::vector<CBaseEntity*> forbidden;
++	auto collectForbidden = [&forbidden](int, edict_t*, CBaseEntity* ent) {
++		if (ent) forbidden.push_back(ent);
++		return true;
++	};
++	for (const char* classname : {"func_nobuild", "func_respawnroom", "trigger_hurt"})
++		UtilHelpers::ForEachEntityOfClassname(classname, collectForbidden);
++
++	std::vector<Vector> buildings;
++	auto collectBuilding = [&buildings, bot](int, edict_t*, CBaseEntity* ent) {
++		if (ent && tf2lib::GetEntityTFTeam(ent) == bot->GetMyTFTeam())
++			buildings.push_back(UtilHelpers::getEntityOrigin(ent));
++		return true;
++	};
++	for (const char* classname : {"obj_sentrygun", "obj_dispenser", "obj_teleporter"})
++		UtilHelpers::ForEachEntityOfClassname(classname, collectBuilding);
++
++	using Candidate = std::pair<float, CTFNavArea*>;
++	std::vector<Candidate> candidates;
++	const auto& failed = GetFailedEngineerSite(bot);
++	const bool avoidLast = sentry && failed.owner == bot->GetEntity() && now >= failed.time && now - failed.time < 20.0f;
++	for (auto* area : collector.GetCollectedAreas())
++	{
++		if (avoidLast && (area->GetCenter() - failed.position).LengthSqr() < 108.0f * 108.0f)
++			continue;
++		const Vector offset = area->GetCenter() - anchor;
++		const float distance = offset.AsVector2D().Length();
++		if (distance < (entrance ? 95.0f : 82.0f) || distance > maxRange ||
++			std::abs(offset.z) > (sentry ? 240.0f : 120.0f))
++			continue;
++		const float score = -std::abs(distance - preferredDistance)
++			+ std::clamp(DotProduct(offset, rear) * 0.18f, -110.0f, 85.0f)
++			- std::min(area->GetDanger(team) * 0.018f, 150.0f)
++			- (area->GetCenter() - bot->GetAbsOrigin()).Length() * 0.035f
++			+ std::clamp(offset.z * (sentry ? 0.52f : -0.18f), -70.0f, 75.0f);
++		candidates.emplace_back(score, area);
++	}
++
++	auto descending = [](const Candidate& a, const Candidate& b) { return a.first > b.first; };
++	constexpr size_t traceBudget = 72;
++	if (candidates.size() > traceBudget)
++	{
++		std::partial_sort(candidates.begin(), candidates.begin() + traceBudget, candidates.end(), descending);
++		candidates.resize(traceBudget);
++	}
++
++	Vector objective;
++	if (!tf2botutils::GetSentrySearchStartPosition(bot, objective))
++		objective = anchor;
++	std::vector<Candidate> valid;
++	valid.reserve(candidates.size());
++	for (const auto& [score, area] : candidates)
++	{
++		const Vector& stand = area->GetCenter();
++		QAngle angles;
++		Vector box;
++		float coverage;
++		if (!PickEngineerFacing(bot, stand, objective, sentry, angles, box, coverage))
++			continue;
++
++		const Vector footprint = box + Vector(0.0f, 0.0f, 16.0f);
++		if (std::any_of(forbidden.begin(), forbidden.end(), [&](CBaseEntity* ent) { return trace::pointwithin(ent, footprint); }))
++			continue;
++		const float spacing = sentry ? 145.0f : 95.0f;
++		if (std::any_of(buildings.begin(), buildings.end(), [&](const Vector& other) {
++			return (box - other).LengthSqr() < spacing * spacing;
++		}))
++			continue;
++
++		float quality = score;
++		if (sentry)
++			quality += coverage * 62.0f;
++		else if (!entrance)
++		{
++			if (ClearEngineerLine(box + Vector(0.0f, 0.0f, 45.0f), objective + Vector(0.0f, 0.0f, 35.0f)))
++				quality -= kind == EngineerSite::Exit ? 145.0f : 115.0f;
++			if (ClearEngineerLine(box + Vector(0.0f, 0.0f, 45.0f), anchor + Vector(0.0f, 0.0f, 45.0f)))
++				quality += 55.0f; // Keep a useful route between the nest and its support.
++		}
++		valid.emplace_back(quality, area);
++	}
++
++	std::sort(valid.begin(), valid.end(), descending);
++	CTF2BotPathCost pathCost(bot, SAFEST_ROUTE);
++	for (size_t i = 0; i < std::min<size_t>(valid.size(), 8); ++i)
++	{
++		auto* area = valid[i].second;
++		if (NavAreaBuildPath(start, area, nullptr, pathCost, nullptr, 0.0f, team))
++		{
++			attempt.owner = nullptr;
++			return area;
++		}
++	}
++	return nullptr;
++}
++
+ bool tf2botutils::FindSpotToBuildSentryGun(CTF2Bot* bot, CTFWaypoint** waypoint, CTFNavArea** area)
+ {
+ 	Vector spot;
+@@ -609,8 +892,7 @@ bool tf2botutils::FindSpotToBuildSentryGun(CTF2Bot* bot, CTFWaypoint** waypoint,
+ 			return true;
+ 		}
+ 
+-		const bool checkVis = CTeamFortress2Mod::GetTF2Mod()->GetTF2ModSettings()->ShouldRandomNavAreaBuildCheckForVisiblity();
+-		*area = tf2botutils::FindRandomNavAreaToBuild(bot, tf2botutils::GetSentrySearchMaxRange(false), &spot, false, checkVis);
++		*area = SelectEngineerBuildArea(bot, spot, tf2botutils::GetSentrySearchMaxRange(false), EngineerSite::Sentry);
+ 
+ 		if (*area != nullptr)
+ 		{
+@@ -681,26 +963,8 @@ bool tf2botutils::FindSpotToBuildDispenser(CTF2Bot* bot, CTFWaypoint** waypoint,
+ 		return true;
+ 	}
+ 
+-	CTFNavArea* sentryArea = static_cast<CTFNavArea*>(TheNavMesh->GetNearestNavArea(sentryPos, CPath::PATH_GOAL_MAX_DISTANCE_TO_AREA * 4.0f));
+-
+-	if (sentryArea)
+-	{
+-		*area = FindAreaNearSentryGun(bot, sentryArea, maxRange);
+-
+-		if (*area != nullptr)
+-		{
+-			return true;
+-		}
+-	}
+-
+-	*area = FindRandomNavAreaToBuild(bot, maxRange, &sentryPos, false);
+-
+-	if (*area != nullptr)
+-	{
+-		return true;
+-	}
+-
+-	return false;
++	*area = SelectEngineerBuildArea(bot, sentryPos, maxRange, EngineerSite::Dispenser);
++	return *area != nullptr;
+ }
+ 
+ bool tf2botutils::FindSpotToBuildTeleEntrance(CTF2Bot* bot, CTFWaypoint** waypoint, CTFNavArea** area)
+@@ -722,11 +986,11 @@ bool tf2botutils::FindSpotToBuildTeleEntrance(CTF2Bot* bot, CTFWaypoint** waypoi
+ 	}
+ 
+ 	const Vector& searchStart = UtilHelpers::getEntityOrigin(spawnpoint);
+-	*area = tf2botutils::FindTeleEntranceNavAreaFromSpawnRoom(bot, searchStart);
++	*area = SelectEngineerBuildArea(bot, searchStart, maxRange, EngineerSite::Entrance);
+ 
+ 	if (*area == nullptr)
+ 	{
+-		*area = tf2botutils::FindRandomNavAreaToBuild(bot, maxRange, &searchStart, true);
++		*area = tf2botutils::FindTeleEntranceNavAreaFromSpawnRoom(bot, searchStart);
+ 	}
+ 
+ 	if (*area != nullptr)
+@@ -766,26 +1030,8 @@ bool tf2botutils::FindSpotToBuildTeleExit(CTF2Bot* bot, CTFWaypoint** waypoint,
+ 		return true;
+ 	}
+ 
+-	CTFNavArea* sentryArea = static_cast<CTFNavArea*>(TheNavMesh->GetNearestNavArea(sentryPos, CPath::PATH_GOAL_MAX_DISTANCE_TO_AREA * 4.0f));
+-
+-	if (sentryArea)
+-	{
+-		*area = FindAreaNearSentryGun(bot, sentryArea, maxRange, 0.4f);
+-
+-		if (*area != nullptr)
+-		{
+-			return true;
+-		}
+-	}
+-
+-	*area = tf2botutils::FindRandomNavAreaToBuild(bot, maxRange, &sentryPos, true);
+-
+-	if (*area != nullptr)
+-	{
+-		return true;
+-	}
+-
+-	return false;
++	*area = SelectEngineerBuildArea(bot, sentryPos, maxRange, EngineerSite::Exit);
++	return *area != nullptr;
+ }
+ 
+ CBaseEntity* tf2botutils::MedicSelectBestPatientToHeal(CTF2Bot* bot, const float maxSearchRange)
+diff --git a/extension/bot/tf2/tf2bot_utils.h b/extension/bot/tf2/tf2bot_utils.h
+index 2b43872..655f768 100644
+--- a/extension/bot/tf2/tf2bot_utils.h
++++ b/extension/bot/tf2/tf2bot_utils.h
+@@ -65,6 +65,9 @@ namespace tf2botutils
+ 	CTFNavArea* FindAreaNearSentryGun(CTF2Bot* bot, CTFNavArea* sentryArea, const float maxRange, const float minRangeScale = 0.2f);
+ 	// Determines the search start position for sentry gun build spot search.
+ 	bool GetSentrySearchStartPosition(CTF2Bot* bot, Vector& spot);
++	bool ChooseEngineerBuildFacing(CTF2Bot* bot, const Vector& stand, bool sentry, QAngle& angle);
++	bool EngineerSentryHasCoverage(CTF2Bot* bot, const Vector& location);
++	void RememberFailedEngineerSite(CTF2Bot* bot, const Vector& position);
+ 	// Determines the maximum search range for sentry gun spots.
+ 	float GetSentrySearchMaxRange(bool isWaypointSearch);
+ 	/**

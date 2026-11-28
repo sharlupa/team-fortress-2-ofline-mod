@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "note": "No in-game tests were possible here. Every entry is a test candidate, not a support claim.",
+  "note": "These listed maps still require full objective/stage regression. Separate bounded runtime checks on Harvest do not certify this list.",
   "required_evidence": ["tf2_build_id", "navbot_commit", "sourcemod_version", "metamod_version", "os_arch", "map_sha256", "smnav_sha256", "date", "demo_or_log", "outcome"],
   "maps": [
     {"name": "koth_viaduct", "mode": "koth", "status": "untested"},

@@ -139,7 +139,24 @@ class SaveTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=4) as executor:
             pools = list(executor.map(pool, range(4)))
         self.assertTrue(all(p == pools[0] for p in pools))
-        self.assertEqual(len(pools[0]), 256)
+        self.assertEqual(len(pools[0]), 512)
+
+    def test_legacy_pool_grows_and_preserves_saved_profiles(self):
+        from offline_casual.profiles import generate_pool
+        old = generate_pool(440, 256)
+        for profile in old:
+            profile['name'] = f'Copper_{profile["id"]:03d}'
+        old[1]['name'] = 'My regular teammate'
+        with self.save.db:
+            self.save.db.executemany('INSERT INTO bot_profiles VALUES(?,?)',
+                                     ((p['id'], json.dumps(p)) for p in old))
+        new = self.save.pool()
+        self.assertEqual(len(new), 512)
+        self.assertEqual(len({p['name'].casefold() for p in new}), 512)
+        self.assertEqual(new[1], old[1])
+        self.assertNotEqual(new[0]['name'], old[0]['name'])
+        self.assertEqual({**new[0], 'name': old[0]['name']}, old[0])
+        self.assertEqual(self.save.pool(seed=999), new)
 
 
 if __name__ == '__main__': unittest.main()

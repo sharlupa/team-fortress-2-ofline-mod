@@ -1,0 +1,78 @@
+{
+  "bsp_revision": 1626,
+  "generated_mesh_sha256": "3f2ad8b027a52a173d4077b5b47479fbfe2eed5b1c6a73732dd4ef0f7d7f40da",
+  "nests": [
+    {
+      "team": "red",
+      "sentry": [
+        -256,
+        -64,
+        34.0
+      ],
+      "dispenser": [
+        -512,
+        -128,
+        10.3
+      ],
+      "teleporter_exit": [
+        -576,
+        -128,
+        7.7
+      ]
+    },
+    {
+      "team": "red",
+      "sentry": [
+        512,
+        -128,
+        6.2
+      ],
+      "dispenser": [
+        512,
+        -256,
+        6.8
+      ],
+      "teleporter_exit": [
+        512,
+        -320,
+        6.3
+      ]
+    },
+    {
+      "team": "blu",
+      "sentry": [
+        256,
+        64,
+        34.0
+      ],
+      "dispenser": [
+        512,
+        320,
+        1.9
+      ],
+      "teleporter_exit": [
+        512,
+        384,
+        1.9
+      ]
+    },
+    {
+      "team": "blu",
+      "sentry": [
+        -576,
+        64,
+        6.1
+      ],
+      "dispenser": [
+        -512,
+        128,
+        4.5
+      ],
+      "teleporter_exit": [
+        -576,
+        128,
+        2.7
+      ]
+    }
+  ]
+}

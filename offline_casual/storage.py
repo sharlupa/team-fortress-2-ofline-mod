@@ -9,7 +9,8 @@ from pathlib import Path
 
 DEFAULT_ECONOMY = Path(__file__).parent / 'data/economy.json'
 REWARDS = {'kill': (8, 1), 'assist': (5, 1), 'capture': (30, 5),
-           'defend': (15, 2), 'heal': (4, 1), 'participation': (10, 2), 'win': (50, 10)}
+           'defend': (15, 2), 'heal': (4, 1), 'participation': (10, 2), 'win': (50, 10),
+           'match_complete': (0, 15)}
 
 
 class Save:
@@ -43,6 +44,10 @@ class Save:
           CREATE TABLE IF NOT EXISTS bot_profiles(id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
           PRAGMA user_version=1;
         ''')
+        from .match_history import create_tables
+        create_tables(self.db)
+        from .timed_drops import create_table
+        create_table(self.db)
         with self.db:
             self.db.execute('INSERT OR IGNORE INTO profile VALUES(1,?,0)',
                             (self.config['starting_coins'],))
@@ -64,18 +69,40 @@ class Save:
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (key, json.dumps(value)))
 
-    def pool(self, seed=440, size=256):
-        from .profiles import generate_pool
+    def pool(self, seed=440, size=512):
+        from .profiles import bot_names, generate_pool, legacy_bot_name
         try:
             self.db.execute('BEGIN IMMEDIATE')
-            if self.db.execute('SELECT COUNT(*) FROM bot_profiles').fetchone()[0] == 0:
+            profiles = [json.loads(row[0]) for row in self.db.execute('SELECT payload FROM bot_profiles ORDER BY id')]
+            if not profiles:
+                profiles = generate_pool(seed, size)
                 self.db.executemany('INSERT INTO bot_profiles VALUES(?,?)',
-                                    [(p['id'], json.dumps(p)) for p in generate_pool(seed, size)])
+                                    [(p['id'], json.dumps(p)) for p in profiles])
+            else:
+                legacy = [profile for profile in profiles if legacy_bot_name(profile)]
+                if legacy:
+                    used = {profile['name'].casefold() for profile in profiles}
+                    available = bot_names(seed)
+                    for profile in legacy:
+                        name = next(name for name in available if name.casefold() not in used)
+                        profile['name'] = name
+                        used.add(name.casefold())
+                    self.db.executemany('UPDATE bot_profiles SET payload=? WHERE id=?',
+                                        [(json.dumps(p), p['id']) for p in legacy])
+                    if size > 256 and [p['id'] for p in profiles] == list(range(256)):
+                        added = generate_pool(seed, size)[256:]
+                        for profile in added:
+                            if profile['name'].casefold() in used:
+                                profile['name'] = next(name for name in available if name.casefold() not in used)
+                            used.add(profile['name'].casefold())
+                        self.db.executemany('INSERT INTO bot_profiles VALUES(?,?)',
+                                            [(p['id'], json.dumps(p)) for p in added])
+                        profiles.extend(added)
             self.db.commit()
         except BaseException:
             self.db.rollback()
             raise
-        return [json.loads(r[0]) for r in self.db.execute('SELECT payload FROM bot_profiles ORDER BY id')]
+        return profiles
 
     def _history(self, action, detail):
         self.db.execute('INSERT INTO history(action,detail,created) VALUES(?,?,?)',
@@ -119,16 +146,24 @@ class Save:
 
     def reward(self, event):
         """One local owner; plugin emits only human host events. No Steam identity import."""
-        if (not isinstance(event, dict) or event.get('kind') not in REWARDS or
+        from .match_history import KINDS, validate_context, record
+        if (not isinstance(event, dict) or event.get('kind') not in REWARDS.keys() | KINDS or
                 not isinstance(event.get('id'), str) or not 1 <= len(event['id']) <= 160):
             raise ValueError('Invalid reward event')
-        xp, coins = REWARDS[event['kind']]
+        contextual = validate_context(event)
+        xp, coins = REWARDS.get(event['kind'], (0, 0))
         with self.db:
             if not self.db.execute('INSERT OR IGNORE INTO events VALUES(?,?,?)',
                                    (event['id'], event['kind'], json.dumps(event))).rowcount:
                 return False
             self.db.execute('UPDATE profile SET coins=coins+?,xp=xp+? WHERE id=1', (coins, xp))
+            if contextual:
+                record(self.db, event, xp, coins)
         return True
+
+    def matches(self, limit=20):
+        from .match_history import recent
+        return recent(self.db, limit)
 
     def ingest(self, path: Path):
         path = Path(path).resolve()
@@ -170,6 +205,9 @@ class Save:
         data = {'schema_version': 1, 'profile': self.summary(),
                 'settings': {r[0]: json.loads(r[1]) for r in self.db.execute('SELECT * FROM settings')},
                 'history': [dict(r) for r in self.db.execute('SELECT * FROM history')],
+                'matches': [dict(r) for r in self.db.execute('SELECT * FROM matches ORDER BY started')],
+                'match_rounds': [dict(r) for r in self.db.execute('SELECT * FROM match_rounds ORDER BY created')],
+                'timed_drops': [dict(r) for r in self.db.execute('SELECT * FROM native_timed_drops ORDER BY ordinal')],
                 'bot_profiles': [json.loads(r[0]) for r in self.db.execute('SELECT payload FROM bot_profiles')]}
         with Path(destination).open('x', encoding='utf-8') as file:
             json.dump(data, file, ensure_ascii=False, indent=2)
