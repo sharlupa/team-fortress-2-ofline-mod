@@ -37,7 +37,7 @@ class WindowsArchiveTests(unittest.TestCase):
 class WindowsNativeTests(unittest.TestCase):
     def test_prepare_client_and_server_in_separate_paths(self):
         with tempfile.TemporaryDirectory(prefix='TF2 test ') as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             retail, runtime, sdk, state = (root/p for p in ('Retail TF2', 'Steam SDK', 'sdk', 'save'))
             fixture_map = retail/'tf/maps/ctf_2fort.bsp'
             fixture_map.parent.mkdir(parents=True)
