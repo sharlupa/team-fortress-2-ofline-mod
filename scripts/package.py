@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the source release or assemble a local Linux build with its server."""
+"""Package sources or assemble a Linux or Windows x64 release."""
 import argparse
 import json
 import shutil
@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT))
 
 from offline_casual.discovery import discover
 from offline_casual.native_client import SDK_REVISION, find_sdk_runtime
-from offline_casual.native_server import NAVBOT_OVERRIDE
-from offline_casual.setup_runtime import LOCK_FILE, _digest
+from offline_casual.native_server import NAVBOT_OVERRIDE, WINDOWS_LOCK, WINDOWS_NAVBOT
+from offline_casual.setup_runtime import LOCK_FILE, _digest, asset_filename, download_asset
 
 
 def native_bundle_files(args):
@@ -67,6 +67,20 @@ def native_bundle_files(args):
     return files
 
 
+def windows_bundle_files(args):
+    sdk = args.sdk_source_path/'game/mod_tf'
+    paths = ('steam.inf', 'bin/x64/client.dll', 'bin/x64/server.dll')
+    files = {Path('work/native-sdk/game/mod_tf')/relative: sdk/relative for relative in paths}
+    files[WINDOWS_NAVBOT] = ROOT/WINDOWS_NAVBOT
+    for path in files.values():
+        if not path.is_file():
+            raise ValueError(f'Missing Windows build file: {path}')
+    for asset in json.loads(WINDOWS_LOCK.read_text(encoding='utf-8'))['addons']:
+        archive = download_asset(asset, args.addon_cache, lambda _: None)
+        files[Path('work/native-server-addons')/asset_filename(asset)] = archive
+    return files
+
+
 def zip_info(relative, mode):
     info = zipfile.ZipInfo('tf2-offline-casual/'+relative.as_posix(), (2026, 11, 13, 0, 0, 0))
     info.compress_type = zipfile.ZIP_DEFLATED
@@ -77,7 +91,9 @@ def zip_info(relative, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    parser.add_argument('--with-native-server', action='store_true', help='include the prepared Linux SDK server and mod binaries')
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument('--with-native-server', action='store_true', help='include the prepared Linux SDK server and mod binaries')
+    target.add_argument('--windows', action='store_true', help='include Windows x64 mod DLLs and server addons')
     parser.add_argument('--dedicated-engine', type=Path, default=ROOT/'work/native-dedicated-engine')
     parser.add_argument('--sdk-source', dest='sdk_source_path', type=Path, default=ROOT/'work/native-sdk')
     parser.add_argument('--sdk-runtime', type=Path, help='installed x64 SDK Base to include in the archive')
@@ -92,10 +108,10 @@ def main():
     for name in directories:
         paths.extend(p for p in (ROOT/name).rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc')
     files = {path.relative_to(ROOT): path for path in paths}
-    if args.with_native_server:
+    if args.with_native_server or args.windows:
         try:
-            files.update(native_bundle_files(args))
-        except ValueError as error:
+            files.update(windows_bundle_files(args) if args.windows else native_bundle_files(args))
+        except (ValueError, RuntimeError) as error:
             parser.error(str(error))
     args.destination.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(args.destination, 'x', compression=zipfile.ZIP_DEFLATED) as archive:
@@ -105,10 +121,12 @@ def main():
             info.file_size = path.stat().st_size
             with path.open('rb') as source, archive.open(info, 'w') as output:
                 shutil.copyfileobj(source, output)
-        if args.with_native_server:
-            manifest = {'platform': 'linux-x86_64', 'client_app': 243750, 'dedicated_app': 244310,
+        if args.with_native_server or args.windows:
+            manifest = {'platform': 'windows-x86_64' if args.windows else 'linux-x86_64',
+                        'client_app': 243750, 'dedicated_app': 243750 if args.windows else 244310,
                         'sdk_revision': SDK_REVISION}
             archive.writestr(zip_info(Path('work/native-bundle.json'), 0o644), json.dumps(manifest, indent=2)+'\n')
+        if args.with_native_server:
             archive.writestr(zip_info(Path('work/native-client-engine/steam_appid.txt'), 0o644), '243750\n')
     digest = _digest(args.destination)
     print(f'{digest}  {args.destination.name}')

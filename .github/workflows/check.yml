@@ -11,3 +11,29 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: python scripts/fetch_toolchain.py
       - run: python scripts/build.py --scripting work/toolchain/addons/sourcemod/scripting
+  windows:
+    runs-on: windows-2022
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build SourcePawn
+        run: |
+          python scripts/fetch_toolchain.py
+          python scripts/build.py --scripting work/toolchain/addons/sourcemod/scripting
+      - name: Test the launcher on Windows
+        run: python -m unittest discover -s tests -p test_windows_native.py -v
+      - name: Build SDK game DLLs
+        run: python scripts/build_native.py
+      - name: Build patched NavBot
+        run: python scripts/build_navbot.py
+      - name: Package Windows x64
+        run: python scripts/package.py --windows work/releases/tf2-offline-casual-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tf2-offline-casual-windows-x86_64
+          path: work/releases/tf2-offline-casual-windows-x86_64.zip
+          if-no-files-found: error

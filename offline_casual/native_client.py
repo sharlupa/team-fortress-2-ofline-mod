@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from .discovery import steam_roots, discover
 from .keyvalues import dumps, parse
-from .lifecycle import stop_server
+from .lifecycle import file_lock, stop_server
 from .session import client_executable, check_server
 from .setup_runtime import default_server
 
@@ -18,11 +18,22 @@ SDK_REVISION = 'e1f1fd42271805072f052051c26c21caa2c87b04'
 PROJECT = Path(__file__).resolve().parent.parent
 
 
+def sdk_executable():
+    return 'hl2_win64.exe' if os.name == 'nt' else 'hl2_linux64'
+
+
+def game_binaries():
+    if os.name == 'nt':
+        return 'bin/x64/client.dll', 'bin/x64/server.dll'
+    return 'bin/linux64/client.so', 'bin/linux64/server.so'
+
+
 def find_sdk_runtime(client):
     candidates = [Path(client).parent/'Source SDK Base 2013 Multiplayer']
+    candidates += [Path(p) for p in discover(app_id=243750, game_directory='hl2')['installs']]
     candidates += [p/'steamapps/common/Source SDK Base 2013 Multiplayer' for p in steam_roots()]
     for candidate in candidates:
-        if (candidate/'hl2_linux64').is_file():
+        if (candidate/sdk_executable()).is_file():
             return candidate.resolve()
     raise ValueError('Установите бесплатный Source SDK Base 2013 Multiplayer (app 243750) в Steam.')
 
@@ -61,9 +72,10 @@ def prepare_native_mod(state, client, runtime, sdk):
     if mod.is_relative_to(client) or client.is_relative_to(mod):
         raise ValueError('Native mod must be separate from the Steam TF2 installation')
     outputs = sdk/'game/mod_tf'
-    for name in ('client.so', 'server.so'):
-        if not (outputs/'bin/linux64'/name).is_file():
-            raise ValueError(f'Не собран отдельный SDK-клиент: {outputs}/bin/linux64/{name}. См. docs/NATIVE_CASUAL.ru.md.')
+    binaries = game_binaries()
+    for relative in binaries:
+        if not (outputs/relative).is_file():
+            raise ValueError(f'Не собран отдельный SDK-клиент: {outputs/relative}. См. docs/NATIVE_CASUAL.ru.md.')
     inventory = state/'native-inventory'
     if inventory.is_symlink() or not inventory.resolve().is_relative_to(state):
         raise ValueError('Native inventory must remain inside the save directory')
@@ -75,8 +87,8 @@ def prepare_native_mod(state, client, runtime, sdk):
     for extension in ('vmt', 'vtf'):
         source = Path(__file__).parent/'data'/f'scoreboard-avatars.{extension}'
         files[f'materials/vgui/offline_casual/scoreboard_avatars.{extension}'] = source.read_bytes()
-    for name in ('client.so', 'server.so'):
-        files['bin/linux64/'+name] = (outputs/'bin/linux64'/name).read_bytes()
+    for relative in binaries:
+        files[relative] = (outputs/relative).read_bytes()
     manifest_path = mod/'.offline-casual-native.json'
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {'files': {}}
     for relative, content in files.items():
@@ -112,12 +124,7 @@ def prepare_native_mod(state, client, runtime, sdk):
 
 @contextmanager
 def native_instance(state):
-    import fcntl
-    with (Path(state)/'.offline-casual-native.lock').open('a') as stream:
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError('Офлайн-клиент уже запущен.') from None
+    with file_lock(Path(state)/'.offline-casual-native.lock', 'Офлайн-клиент уже запущен.'):
         yield
 
 
@@ -131,11 +138,17 @@ def run_native(state, save, *, client=None, runtime=None, sdk=None, server=None,
     client = client_executable(client).parent
     bundle = PROJECT/'work/native-bundle.json'
     bundled_addons = PROJECT/'work/native-server-addons' if bundle.is_file() else None
-    if bundled_addons is not None and runtime is None:
+    if bundled_addons is not None:
+        expected = 'windows-x86_64' if os.name == 'nt' else 'linux-x86_64'
+        if json.loads(bundle.read_text(encoding='utf-8')).get('platform') != expected:
+            raise ValueError(f'Скачайте сборку TF2 Offline Casual для {expected}.')
+    if bundled_addons is not None and runtime is None and os.name != 'nt':
         runtime = PROJECT/'work/native-client-engine'
-        if not (runtime/'hl2_linux64').is_file():
+        if not (runtime/sdk_executable()).is_file():
             raise ValueError('В архиве мода отсутствует движок клиента. Распакуйте полную сборку заново.')
     runtime = Path(runtime or find_sdk_runtime(client)).expanduser().resolve()
+    if not (runtime/sdk_executable()).is_file():
+        raise ValueError(f'В папке {runtime} не найден {sdk_executable()}. Проверьте установку Steam SDK.')
     sdk = Path(sdk or preferences.get('native_sdk') or PROJECT/'work/native-sdk').resolve()
     selected_server = Path(server or state/'runtime/native-server').resolve()
     # Validate/build the concrete client before stopping any existing session.
@@ -143,7 +156,10 @@ def run_native(state, save, *, client=None, runtime=None, sdk=None, server=None,
         mod = prepare_native_mod(state, client, runtime, sdk)
         env = os.environ.copy()
         env.setdefault('SteamEnv', '1')
-        env['LD_LIBRARY_PATH'] = 'bin/linux64'+os.pathsep+env.get('LD_LIBRARY_PATH', '')
+        if os.name == 'nt':
+            env.update(SteamAppId='243750', SteamGameId='243750')
+        else:
+            env['LD_LIBRARY_PATH'] = 'bin/linux64'+os.pathsep+env.get('LD_LIBRARY_PATH', '')
         folder = mod/'offline_casual'
         bridge = uuid.uuid4().hex
         (folder/'bridge.cfg').write_text(dumps({'OfflineCasualBridge': {'bridge': bridge}}))
@@ -164,7 +180,10 @@ def run_native(state, save, *, client=None, runtime=None, sdk=None, server=None,
         service = QueueService(folder, bridge, selected_server, state, client, preferences, prepare=prepare)
         from .native_economy import LocalEconomy
         economy = LocalEconomy(folder, state/'native-inventory', bridge, save)
-        command = ['./hl2_linux64', '-game', os.path.relpath(mod, runtime), '-steam', '-insecure', '-novid',
+        executable = str(runtime/sdk_executable()) if os.name == 'nt' else './'+sdk_executable()
+        # Windows permits the mod and Steam library to be on different drives.
+        game = str(mod) if os.name == 'nt' else os.path.relpath(mod, runtime)
+        command = [executable, '-game', game, '-steam', '-insecure', '-novid',
                    '+con_logfile', 'offline_casual/client_console.log',
                    '+net_usesocketsforloopback', '1', '+tf_scoreboard_ping_as_text', '1', *client_args]
         print('Открываю TF2 Offline Casual. Выберите «Поиск игры» → Casual → карты → «Начать поиск».', flush=True)

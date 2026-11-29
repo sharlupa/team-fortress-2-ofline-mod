@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path, PurePosixPath
 from .keyvalues import parse
 from .session import SERVER_FILES, check_server, install, terminate_server
@@ -87,7 +88,7 @@ def download_asset(asset, cache, notify, cancel=None):
     digest = asset['sha256']
     if not re.fullmatch(r'[a-f0-9]{64}', digest) or not asset['url'].startswith('https://'):
         raise SetupError('Некорректный зафиксированный пакет установки.')
-    target = cache/(digest+'.tar.gz')
+    target = cache/asset_filename(asset)
     if target.exists() and not target.is_symlink() and _digest(target) == digest:
         notify(f'{asset["name"]}: использую скачанный пакет')
         return target
@@ -113,9 +114,35 @@ def download_asset(asset, cache, notify, cancel=None):
     return target
 
 
+def asset_filename(asset):
+    suffix = '.zip' if asset.get('url', '').endswith('.zip') else '.tar.gz'
+    return asset['sha256'] + suffix
+
+
+def _archive_target(destination, name):
+    path = PurePosixPath(name)
+    if (path.is_absolute() or '..' in path.parts or any(char in name for char in '\\:')
+            or not (destination/path).resolve().is_relative_to(destination.resolve())):
+        raise SetupError('Архив содержит недопустимый путь.')
+    return destination/path
+
+
 def extract_archive(archive, destination):
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
+    if Path(archive).suffix == '.zip':
+        with zipfile.ZipFile(archive) as package:
+            if sum(entry.file_size for entry in package.infolist()) > 1024**3:
+                raise SetupError('Распакованный пакет превышает допустимый размер.')
+            for entry in package.infolist():
+                target = _archive_target(destination, entry.orig_filename)
+                if entry.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with package.open(entry) as source, target.open('xb') as output:
+                        shutil.copyfileobj(source, output)
+        return
     with tarfile.open(archive, 'r:gz') as tar:
         members = tar.getmembers()
         size = 0

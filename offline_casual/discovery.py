@@ -8,13 +8,22 @@ from .keyvalues import parse
 def steam_roots():
     candidates = [Path.home()/'.local/share/Steam', Path.home()/'.steam/steam',
                   Path.home()/'.var/app/com.valvesoftware.Steam/.local/share/Steam']
+    if os.name == 'nt':
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam') as key:
+                path, _ = winreg.QueryValueEx(key, 'SteamPath')
+                if path:
+                    candidates.insert(0, Path(path))
+        except OSError:
+            pass
     for key in ('PROGRAMFILES(X86)', 'PROGRAMFILES'):
         if os.environ.get(key):
             candidates.append(Path(os.environ[key])/'Steam')
-    return [p for p in candidates if p.is_dir()]
+    return list(dict.fromkeys(p for p in candidates if p.is_dir()))
 
 
-def discover(roots=None):
+def discover(roots=None, *, app_id=440, game_directory='tf'):
     libraries = set()
     warnings = []
     for root in steam_roots() if roots is None else roots:
@@ -29,7 +38,7 @@ def discover(roots=None):
                 warnings.append(f'{vdf}: {error}')
     installs = []
     for lib in sorted(libraries):
-        manifest = lib/'steamapps/appmanifest_440.acf'
+        manifest = lib/f'steamapps/appmanifest_{app_id}.acf'
         if not manifest.exists():
             continue
         try:
@@ -38,7 +47,7 @@ def discover(roots=None):
             if folder.is_absolute() or len(folder.parts) != 1 or folder.name in ('.', '..'):
                 raise ValueError('Unsafe installdir in manifest')
             path = lib/'steamapps/common'/folder
-            if (path/'tf').is_dir():
+            if (path/game_directory).is_dir():
                 installs.append(str(path.resolve()))
         except (ValueError, KeyError, OSError) as error:
             warnings.append(f'{manifest}: {error}')

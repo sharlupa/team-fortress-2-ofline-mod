@@ -1,0 +1,12 @@
+diff --git a/AMBuilder b/AMBuilder
+--- a/AMBuilder
++++ b/AMBuilder
+@@ -13,7 +13,7 @@
+   files = p.glob('**/*.cpp')
+ 
+   for f in files:
+-    sourceFiles.append(str(f))
++    sourceFiles.append(str(f.relative_to(builder.currentSourcePath)))
+ 
+ AddSourceFiles()
+ 

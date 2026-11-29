@@ -1,4 +1,5 @@
-"""Recover Linux server processes by identity, never by a stale PID alone."""
+"""Recover local server processes by executable location."""
+import errno
 import os
 import signal
 import sys
@@ -12,27 +13,37 @@ _NAMES = {'srcds_run', 'srcds_run_64', 'srcds_linux', 'srcds_linux64'}
 
 
 @contextmanager
+def file_lock(path, busy):
+    with Path(path).open('a+b') as stream:
+        try:
+            if os.name == 'nt':
+                from .windows_process import lock_file
+                lock_file(stream)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise
+            raise RuntimeError(busy) from None
+        yield  # Closing the file releases the kernel lock on both systems.
+
+
+@contextmanager
 def server_operation(root):
     """Serialize preparation/launch/recovery; nested calls in one thread work."""
-    if not sys.platform.startswith('linux'):
-        yield
-        return
-    import fcntl
-    key = str(Path(root).resolve())
+    key = Path(root).resolve()
     held = getattr(_local, 'held', None)
     if held is None: held = _local.held = set()
     if key in held:
         yield
         return
-    with (Path(key)/'.offline-casual-setup.lock').open('a') as stream:
-        try: fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise RuntimeError('Эта серверная папка сейчас используется другим процессом подготовки/запуска. Дождитесь завершения операции.') from None
+    with file_lock(key/'.offline-casual-setup.lock',
+                   'Эта серверная папка сейчас используется другим процессом подготовки/запуска.'):
         held.add(key)
         try: yield
         finally:
             held.remove(key)
-            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def _process(pid, root):
@@ -62,8 +73,11 @@ def _process(pid, root):
 
 
 def server_processes(root):
+    if os.name == 'nt':
+        from .windows_process import server_processes as windows_processes
+        return windows_processes(root)
     if not sys.platform.startswith('linux'):
-        raise RuntimeError('Восстановление процессов из другого окна пока поддерживается только на Linux.')
+        raise RuntimeError('Восстановление процессов поддерживается на Linux и Windows.')
     root = Path(root).resolve()
     result = []
     for proc in Path('/proc').iterdir():
@@ -91,13 +105,15 @@ def assert_stopped(root):
     """Call while holding server_operation; recover only a proven stale marker."""
     root = Path(root).resolve()
     marker = root/'.offline-casual-running'
-    if not sys.platform.startswith('linux'):
+    if os.name != 'nt' and not sys.platform.startswith('linux'):
         if marker.exists(): raise FileExistsError('Остановите сервер перед подготовкой.')
         return False
     processes = server_processes(root)
     if processes:
         pids = ', '.join(str(p['pid']) for p in processes)
         raise FileExistsError(f'Сервер этой папки ещё работает (PID {pids}). Нажмите «Остановить» или выполните offline_casual stop --server "{root}".')
+    if os.name == 'nt':
+        return _remove_marker(root)
     try:
         pid = int((marker/'pid').read_text())
         if pid > 0 and (Path('/proc')/str(pid)).stat().st_uid != os.getuid():
@@ -124,6 +140,11 @@ def stop_server(root, timeout=8.0, kill_timeout=3.0):
     """Stop verified wrappers/binaries in this server root, including orphans."""
     root = Path(root).resolve()
     with server_operation(root):
+        if os.name == 'nt':
+            from .windows_process import server_processes as windows_processes
+            processes = windows_processes(root, terminate=True, timeout=timeout+kill_timeout)
+            return {'stopped_pids': sorted(p['pid'] for p in processes),
+                    'stale_lock_removed': assert_stopped(root)}
         stopped = set()
         deadline = time.monotonic()+timeout
         hard_deadline = deadline+kill_timeout

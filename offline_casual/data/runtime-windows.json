@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "platform": "windows-x86_64",
+  "addons": [
+    {
+      "name": "metamod",
+      "version": "1.12.0-git1229",
+      "url": "https://mms.alliedmods.net/mmsdrop/1.12/mmsource-1.12.0-git1229-windows.zip",
+      "sha256": "93a38ba6ba173158ea7e285a66efa6e4a46d707380f2326efdd6abd1d6590f55"
+    },
+    {
+      "name": "sourcemod",
+      "version": "1.13.0-git7492",
+      "url": "https://sm.alliedmods.net/smdrop/1.13/sourcemod-1.13.0-git7492-windows.zip",
+      "sha256": "529aed90d075005353ac6a1960622a3a14b478c47931619b6454895f44d6a454"
+    }
+  ]
+}

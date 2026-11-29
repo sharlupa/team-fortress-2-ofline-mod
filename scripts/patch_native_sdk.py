@@ -19,27 +19,43 @@ def function_body(source, signature, content):
 
 def patch(sdk):
     sdk = Path(sdk).resolve()
-    revision = subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], text=True).strip()
+    revision = subprocess.check_output(['git', '-C', str(sdk), 'rev-parse', 'HEAD'], encoding='utf-8').strip()
     if revision != SDK_REVISION:
         raise ValueError(f'Expected Valve SDK {SDK_REVISION}, got {revision}')
     base = sdk/'src/game/client/tf'
     record_path = sdk/'.offline-casual-sdk-patch.json'
-    record = json.loads(record_path.read_text()) if record_path.exists() else {}
+    record = json.loads(record_path.read_text(encoding='utf-8')) if record_path.exists() else {}
     changes = {}
     previous = {}
+    rich_text = sdk/'src/vgui2/vgui_controls/RichText.cpp'
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show',
+                                        'HEAD:src/vgui2/vgui_controls/RichText.cpp'], encoding='utf-8')
+    # The pinned SDK sees an unqualified min template on Linux only.
+    changes[rich_text] = original.replace('#include "vgui/ILocalize.h"',
+                                         '#include "vgui/ILocalize.h"\n#include <algorithm>').replace(
+                                             'min<size_t>(', '(std::min<size_t>)(')
+    server_project = sdk/'src/game/server/server_base.vpc'
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show',
+                                        'HEAD:src/game/server/server_base.vpc'], encoding='utf-8')
+    changes[server_project] = original.replace('texttoarray.py $(InputPath)', 'texttoarray.py $QUOTE$(InputPath)$QUOTE', 1)
+    repeated_field = sdk/'src/thirdparty/protobuf-2.6.1/src/google/protobuf/repeated_field.h'
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show',
+                                        'HEAD:'+repeated_field.relative_to(sdk).as_posix()], encoding='utf-8')
+    # Win32 headers can define max as a macro before the server includes Protobuf.
+    changes[repeated_field] = original.replace('std::max(', '(std::max)(')
     panel = base/'vgui/tf_matchmaking_dashboard_casual_criteria.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+panel.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+panel.relative_to(sdk).as_posix()], encoding='utf-8')
     original = original.replace('class CCasualSidePanel', '#include "offline_casual_panel.h"\n\nclass CCasualSidePanel', 1)
     original = original.replace('SetupQueueButton( k_eTFMatchGroup_Casual_12v12 );', '''SetupButtonAndTooltip( FindControl< Button >( "QueueButton" ),
 			FindControl< EditablePanel >( "ToolTipButtonHack" ),
 			OfflineCasualSearching() ? g_pVGuiLocalize->Find( "#TF_MM_AlreadyQueued" ) : nullptr );''', 1)
     changes[panel] = original.replace('GTFPartyClient()->RequestQueueForMatch( k_eTFMatchGroup_Casual_12v12 );', 'OfflineCasualStart();', 1)
     playlist = base/'vgui/tf_matchmaking_dashboard_playlist.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+playlist.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+playlist.relative_to(sdk).as_posix()], encoding='utf-8')
     marker = 'void CPlayListEntry::UpdateDisabledState()\n{'
     changes[playlist] = original.replace(marker, marker+'\n\t// Local Casual is available without GC connectivity.\n\tif (m_eMatchGroup == k_eTFMatchGroup_Casual_12v12) { SetEnabled(); return; }', 1)
     dashboard = base/'vgui/tf_matchmaking_dashboard.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+dashboard.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+dashboard.relative_to(sdk).as_posix()], encoding='utf-8')
     # Valve's stock SDK redirects Find a Game to the community browser.
     changes[dashboard] = original.replace('\t\tOnPlayCommunity();\n\t\treturn;\n\t\tPopStack( 100, k_eSideRight );', '\t\tPopStack( 100, k_eSideRight );', 1)
     previous[dashboard] = changes[dashboard]
@@ -62,7 +78,7 @@ def patch(sdk):
     marker = '\t// THIS IS A HACK and works wonderfully\n\tGetMMDashboardParentManager()->UpdateParenting();'
     changes[dashboard] = changes[dashboard].replace(marker, '\tOfflineCasualPoll();\n\n'+marker, 1)
     gc_client = base/'tf_gc_client.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+gc_client.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+gc_client.relative_to(sdk).as_posix()], encoding='utf-8')
     original = original.replace('#include "mini_sha256.h"', '#include "mini_sha256.h"\n#include "inetchannelinfo.h"')
     marker = '\t\t// Build message to send server listing equipped items'
     original = original.replace(marker, '#include "offline_inventory_client.h"\n\n'+marker, 1)
@@ -132,15 +148,15 @@ def patch(sdk):
 ''', 1)
     server = sdk/'src/game/server/tf'
     gc_server = server/'tf_gc_server.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+gc_server.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+gc_server.relative_to(sdk).as_posix()], encoding='utf-8')
     original = original.replace('#include "iserver.h"', '#include "iserver.h"\n#include "filesystem.h"\n#include "inetchannelinfo.h"\n#include "func_respawnroom.h"')
     changes[gc_server] = original.replace('#endif // #ifdef ENABLE_GC_MATCHMAKING', '#include "offline_inventory_server.h"\n\n#endif // #ifdef ENABLE_GC_MATCHMAKING', 1)
     gc_server_h = server/'tf_gc_server.h'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+gc_server_h.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+gc_server_h.relative_to(sdk).as_posix()], encoding='utf-8')
     marker = '\tvoid ProcessPlayerInventoryRequest( CSteamID steamID, KeyValues* pKVRequest );'
     changes[gc_server_h] = original.replace(marker, marker+'\n\tbool ProcessOfflineInventory(CTFPlayer *player, KeyValues *request);', 1)
     rules = sdk/'src/game/shared/tf/tf_gamerules.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+rules.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+rules.relative_to(sdk).as_posix()], encoding='utf-8')
     marker = '\t\telse if ( FStrEq( pszCommand, "sdk_inventory" ) )'
     changes[rules] = original.replace(marker, '\t\telse if (FStrEq(pszCommand, "oc_local_inventory"))\n\t\t{\n\t\t\tGTFGCClientSystem()->ProcessOfflineInventory(pTFPlayer, pKeyValues);\n\t\t}\n'+marker, 1)
     changes[rules] = changes[rules].replace('#include "cbase.h"', '#include "cbase.h"\n#ifdef GAME_DLL\n#include "offline_server_endpoint.h"\n#endif', 1)
@@ -158,7 +174,7 @@ def patch(sdk):
         'if (eKillEaterEvent == kKillEaterEvent_PlayerKill)\n'
         '\t\t\t\tOfflineRecordBotStrangeKill(pTFPlayerScorer, pTFPlayerVictim, pTFWeapon);\n\t\t\t\t'+marker, 1)
     menu = base/'tf_hud_mainmenuoverride.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+menu.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+menu.relative_to(sdk).as_posix()], encoding='utf-8')
     # The normal rank/avatar area must not disappear just because the local
     # match does not use the GC. Its rank data still comes from the SDK cache.
     original = original.replace('bool bConnectedToGC = GTFGCClientSystem()->BConnectedtoGC();', 'bool bConnectedToGC = true;', 1)
@@ -209,7 +225,7 @@ def patch(sdk):
 #endif
 ''', 1)
     store = sdk/'src/game/client/econ/store/store_panel.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+store.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+store.relative_to(sdk).as_posix()], encoding='utf-8')
     original = original.replace('#include "econ/econ_storecategory.h"', '#include "econ/econ_storecategory.h"\n#include "offline_economy.h"', 1)
     original = function_body(original, 'void CStorePanel::RequestPricesheet( void )', '''
     if (IsPricesheetLoaded()) return;
@@ -229,7 +245,7 @@ def patch(sdk):
     g_StoreStatusPanel->SetDialogVariable("updatetext", localized ? localized : fallback);''', 1)
     changes[store] = original
     root_ui = base/'vgui/character_info_panel.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+root_ui.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+root_ui.relative_to(sdk).as_posix()], encoding='utf-8')
     original = original.replace('#include "tf_matchmaking_dashboard.h"', '#include "tf_matchmaking_dashboard.h"\n#include "offline_economy.h"', 1)
     changes[root_ui] = function_body(original, 'CStorePanel\t*CCharacterInfoPanel::OpenStorePanel(', '''
     if (!CStorePanel::IsPricesheetLoaded()) CStorePanel::RequestPricesheet();
@@ -244,25 +260,25 @@ def patch(sdk):
     g_StorePanel->ShowPanel(true);
     return g_StorePanel;''')
     econ_store = sdk/'src/game/shared/econ/econ_store.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+econ_store.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+econ_store.relative_to(sdk).as_posix()], encoding='utf-8')
     marker = 'int MakeMoneyStringInternal( wchar_t *pchDest, uint32 nDest, item_price_t unPrice, ECurrency eCurrencyCode, ELanguage eLanguage )\n{'
     changes[econ_store] = original.replace(marker, marker+'\n\tif (eCurrencyCode == k_ECurrencyUSD)\n\t\treturn V_snwprintf(pchDest, nDest, L"$%u.00", (unsigned int)unPrice);\n', 1)
     # Remove the former preview override from SDK checkouts that already applied it.
     preview = base/'vgui/store/v2/tf_store_preview_item2.cpp'
-    changes[preview] = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+preview.relative_to(sdk).as_posix()], text=True)
+    changes[preview] = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+preview.relative_to(sdk).as_posix()], encoding='utf-8')
     page = base/'vgui/store/v2/tf_store_page2.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+page.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+page.relative_to(sdk).as_posix()], encoding='utf-8')
     marker = '\tconst StoreCategoryID_t unSubcategoryID = m_pPageData->m_vecSubcategories[ m_iCurrentSubcategory ]->m_unID;'
     changes[page] = original.replace(marker, '''
     if (m_iCurrentSubcategory < 0 || m_iCurrentSubcategory >= m_pPageData->m_vecSubcategories.Count())
         return;
 '''+marker, 1)
     page_base = sdk/'src/game/client/econ/store/store_page.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+page_base.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+page_base.relative_to(sdk).as_posix()], encoding='utf-8')
     marker = 'void CStorePage::OnCommand( const char *command )\n{'
     changes[page_base] = original.replace(marker, marker+'\n\tif (!Q_strnicmp(command, "marketplace", 11)) return;', 1)
     backpack = sdk/'src/game/client/econ/backpack_panel.cpp'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+backpack.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+backpack.relative_to(sdk).as_posix()], encoding='utf-8')
     original = original.replace('#include "cbase.h"', '#include "cbase.h"\n#include "offline_economy.h"\n#include "offline_local_items.h"', 1)
     original = original.replace('if ( GetFirstCompatibleKeyForCrate( pItem ) != NULL )', 'if ((OfflineLocalItemID(pItem->GetItemID()) && pItem->GetItemDefIndex() == 5041) || GetFirstCompatibleKeyForCrate(pItem) != NULL)', 1)
     changes[backpack] = function_body(original, 'void CBackpackPanel::DoOpenCrateWithKey()', '''
@@ -300,7 +316,7 @@ def patch(sdk):
     changes[backpack] = changes[backpack].replace('ClearNameFilter( true );',
                                                   'ClearNameFilter( false );\n\t\tUpdateModelPanels();', 1)
     collection = base/'vgui/collection_crafting_panel.h'
-    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+collection.relative_to(sdk).as_posix()], text=True)
+    original = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+collection.relative_to(sdk).as_posix()], encoding='utf-8')
     changes[collection] = original.replace('void SetWaitingForItem( eEconItemOrigin eOrigin );', '''void SetWaitingForItem( eEconItemOrigin eOrigin );
     // Local receipts feed the same animated reveal as a GC unbox response.
     void ShowOfflineUnboxResult(itemid_t id)
@@ -312,7 +328,7 @@ def patch(sdk):
     # Local ownership is independent from the optional real Steam API.
     def upstream(relative):
         path = sdk/'src'/relative
-        return path, subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+path.relative_to(sdk).as_posix()], text=True)
+        return path, subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+path.relative_to(sdk).as_posix()], encoding='utf-8')
     path, text = upstream('game/server/tf/tf_weapon_builder.cpp')
     marker = '\tif ( ( pOwner->m_nButtons & IN_ATTACK ) && ( m_flNextPrimaryAttack <= gpGlobals->curtime ) )'
     if text.count(marker) != 1:
@@ -416,11 +432,15 @@ def patch(sdk):
     text = text.replace('steamapicontext->SteamUser()->GetSteamID()', 'OfflineProfileOwner()')
     text = text.replace('!steamapicontext || !steamapicontext->SteamUser()', '!OfflineProfileOwner().IsValid()')
     text = text.replace('return MIN( iMaxItems, MAX_NUM_BACKPACK_SLOTS );', '''// The local armory must fit even when the imported Steam account is F2P.
+#ifdef CLIENT_DLL
     if (m_OwnerID == OfflineProfileOwner()) iMaxItems = MAX(iMaxItems, DEFAULT_NUM_BACKPACK_SLOTS);
+#endif
     return MIN( iMaxItems, MAX_NUM_BACKPACK_SLOTS );''', 1)
     text = text.replace('bool CTFPlayerInventory::CanPurchaseItems( int iItemCount ) const\n{', '''bool CTFPlayerInventory::CanPurchaseItems( int iItemCount ) const
 {
-    if (m_OwnerID == OfflineProfileOwner()) return BaseClass::CanPurchaseItems(iItemCount);''', 1)
+#ifdef CLIENT_DLL
+    if (m_OwnerID == OfflineProfileOwner()) return BaseClass::CanPurchaseItems(iItemCount);
+#endif''', 1)
     start = text.index('void CTFPlayerInventory::LoadLocalLoadout()')
     end = text.index('\n}', start)
     loadout = text[start:end].replace('KeyValues *pLoadoutKV = new KeyValues("local_loadout");',
@@ -507,13 +527,13 @@ def patch(sdk):
     text = text[:start] + section + text[end:]
     changes[path] = text
     for path, changed in changes.items():
-        upstream = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+path.relative_to(sdk).as_posix()], text=True)
+        upstream = subprocess.check_output(['git', '-C', str(sdk), 'show', 'HEAD:'+path.relative_to(sdk).as_posix()], encoding='utf-8')
         owned = record.get(path.relative_to(sdk).as_posix()) == hashlib.sha256(path.read_bytes()).hexdigest()
-        if path.read_text() not in (upstream, changed, previous.get(path)) and not owned:
+        if path.read_text(encoding='utf-8') not in (upstream, changed, previous.get(path)) and not owned:
             raise ValueError(f'Refusing to replace local SDK edits: {path}')
     for path, changed in changes.items():
-        if path.read_text() != changed:
-            path.write_text(changed)
+        if path.read_text(encoding='utf-8') != changed:
+            path.write_text(changed, encoding='utf-8')
     record_path.write_text(json.dumps({path.relative_to(sdk).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                                       for path in changes}, indent=2)+'\n')
     for source, destination in [('offline_profile.h', sdk/'src/game/shared'),

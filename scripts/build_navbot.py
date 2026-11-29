@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Build the patched TF2 NavBot extension in the Steam Runtime SDK."""
+"""Build the patched TF2 NavBot extension for Linux or Windows x64."""
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +32,9 @@ def checkout(folder, repository, revision):
     if not (folder/'.git').exists():
         folder.mkdir(parents=True, exist_ok=True)
         run('git', 'init', '-q', str(folder))
+        run('git', '-C', str(folder), 'config', 'core.autocrlf', 'false')
+        if os.name == 'nt':
+            run('git', '-C', str(folder), 'config', 'core.longpaths', 'true')
         run('git', '-C', str(folder), 'remote', 'add', 'origin', f'https://github.com/{repository}.git')
     head = subprocess.run(['git', '-C', str(folder), 'rev-parse', '--verify', 'HEAD'],
                           capture_output=True, text=True)
@@ -45,9 +51,12 @@ def main():
     parser.add_argument('--sysroot', type=Path, default=ROOT/'work/native-build/sniper-sdk')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
+    windows = os.name == 'nt'
     sysroot = args.sysroot.resolve()
-    if args.jobs < 1 or not (sysroot/'usr/bin/g++-14').exists():
-        parser.error('Use a positive --jobs and the Steam Runtime SDK prepared by scripts/build_native.py.')
+    if args.jobs < 1:
+        parser.error('--jobs must be positive')
+    if not windows and not (sysroot/'usr/bin/g++-14').exists():
+        parser.error('Use the Steam Runtime SDK prepared by scripts/build_native.py.')
     for entry, (repository, revision) in SOURCES.items():
         checkout(ROOT/WORK/entry, repository, revision)
     source = ROOT/WORK/'source'
@@ -55,14 +64,41 @@ def main():
     run('git', '-C', str(ROOT/WORK/'deps/sourcemod'), 'submodule', 'update', '--init', '--depth=1',
         'public/amtl', 'sourcepawn')
 
-    patch = ROOT/PATCH
+    patches = [ROOT/PATCH]
+    if windows:
+        # Use relative source names so AMBuild's object paths fit MSVC's limit.
+        patches.append(ROOT/'third_party/navbot/windows-build.patch')
     check = ['git', '-C', str(source), 'apply']
-    if subprocess.run([*check, '--reverse', '--check', str(patch)], capture_output=True).returncode:
-        run(*check, '--check', str(patch))
-        run(*check, str(patch))
-    changes = subprocess.check_output(['git', '-C', str(source), 'diff', '--no-ext-diff'])
-    if changes != patch.read_bytes():
-        raise ValueError('The NavBot checkout has extra changes; build from the recorded patch.')
+    patch_data = [path.read_bytes().replace(b'\r\n', b'\n') for path in patches]
+    for data in patch_data:
+        if subprocess.run([*check, '--reverse', '--check'], input=data, capture_output=True).returncode:
+            run(*check, '--check', input=data)
+            run(*check, input=data)
+    with tempfile.TemporaryDirectory() as directory:
+        check_env = {**os.environ, 'GIT_INDEX_FILE': str(Path(directory)/'index')}
+        run('git', '-C', str(source), 'read-tree', 'HEAD', env=check_env)
+        for data in patch_data:
+            run(*check, '--cached', input=data, env=check_env)
+        if subprocess.run(['git', '-C', str(source), 'diff', '--quiet', '--'], env=check_env).returncode:
+            raise ValueError('The NavBot checkout has extra changes; build from the recorded patch.')
+
+    if windows:
+        deps = ROOT/WORK/'deps'
+        env = {**os.environ, 'PYTHONPATH': str(deps/'ambuild')}
+        build = ROOT/WORK/'windows-x64'
+        build.mkdir(parents=True, exist_ok=True)
+        run(sys.executable, str(source/'configure.py'), '--sdks=tf2', f'--hl2sdk-root={deps}',
+            f'--sm-path={deps / "sourcemod"}', f'--mms-path={deps / "metamod-source"}',
+            '--targets=x86_64', '--enable-optimize', cwd=build, env=env)
+        run(sys.executable, '-c', 'from ambuild2.run import cli_run; cli_run()', '-j', str(args.jobs),
+            cwd=build, env=env)
+        package = build/'package'
+        if not (package/'addons/sourcemod/extensions/x64/navbot.ext.2.tf2.dll').is_file():
+            raise ValueError('NavBot did not produce the TF2 x64 extension.')
+        destination = ROOT/OUTPUT
+        destination.mkdir(parents=True, exist_ok=True)
+        print(shutil.make_archive(str(destination/'navbot-windows'), 'zip', package, 'addons'))
+        return
 
     # Fixed sandbox paths make AMBuild's dependency data independent of the checkout path.
     mount = Path('/tmp/offline-casual')
@@ -87,7 +123,7 @@ def main():
     stage.chmod(0o755)
     stage.replace(destination)
     report = {'sha256': hashlib.sha256(destination.read_bytes()).hexdigest(),
-              'patch_sha256': hashlib.sha256(patch.read_bytes()).hexdigest(),
+              'patch_sha256': hashlib.sha256(patch_data[0]).hexdigest(),
               'source_revision': SOURCES['source'][1]}
     (destination.parent/'build.json').write_text(json.dumps(report, indent=2)+'\n')
     print(destination)

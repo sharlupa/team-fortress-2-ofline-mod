@@ -27,9 +27,11 @@ Linux automatic setup from the source checkout downloads unmodified official run
 
 The native client/server is built separately from Valve Source SDK revision `e1f1fd42271805072f052051c26c21caa2c87b04`, downloaded from https://github.com/ValveSoftware/source-sdk-2013. Its adapter sources and copied Valve notices live in `native_client/`. `scripts/patch_native_sdk.py` applies them to the separately downloaded SDK checkout. Valve's license applies to that native mod independently of the GPL manager/plugin. The SDK engines (apps 243750/244310) and Steam Runtime SDK are obtained under their upstream terms. See `native_client/toolchain.json` for the pinned build inputs.
 
-The optional native NavBot replacement is built from [NavBot 0.1.2-pr2](https://github.com/caxanga334/NavBot/tree/84c6257f79e74d69ac703cc8bfe2752a75cc94b1) with [the Offline Casual patch](third_party/navbot/offline-casual.patch). The [build script](scripts/build_navbot.py) records the exact source revisions and builds the Linux TF2 extension in the Steam Runtime SDK. NavBot is GPL-3.0.
+The optional native NavBot replacement is built from [NavBot 0.1.2-pr2](https://github.com/caxanga334/NavBot/tree/84c6257f79e74d69ac703cc8bfe2752a75cc94b1) with [the Offline Casual patch](third_party/navbot/offline-casual.patch). The [build script](scripts/build_navbot.py) records the exact source revisions and builds the TF2 extension with the Steam Runtime SDK on Linux and MSVC on Windows. Windows uses a [build-path patch](third_party/navbot/windows-build.patch) in addition to the shared NavBot patch. NavBot is GPL-3.0.
 
 The optional local Linux archive (`scripts/package.py --with-native-server`) also includes the compiled SDK mod, files from the installed x64 client and dedicated SDK depots with their Valve notices, and the three pinned publisher tarballs listed above. The archive uses the player's installed TF2 for its maps and game assets. See [Valve's Source mod distribution guidance](https://partner.steamgames.com/doc/sdk/uploading/distributing_source_engine).
+
+The Windows archive (`scripts/package.py --windows`) includes the compiled mod, SourcePawn plugin, patched NavBot extension and the pinned AlliedModders Windows packages. The publisher URLs and SHA256 values are listed in `offline_casual/data/runtime-windows.json`. The engine and game content are supplied by the player’s Steam installations.
 
 RCBot2, EBOTS and TF2 Bot Overhaul were researched but their implementations were not incorporated.
 

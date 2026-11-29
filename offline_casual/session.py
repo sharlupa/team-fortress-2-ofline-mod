@@ -31,16 +31,26 @@ def valid_map(name):
 
 def maps(server: Path):
     server = check_server(server)
-    return [{'name': p.stem, 'mode_hint': MODES.get(p.stem.split('_')[0], 'unknown'),
-             'verification': 'untested'} for p in sorted((Path(server)/'tf/maps').glob('*.bsp'))
-            if MAP_NAME.fullmatch(p.stem)]
+    names = {p.stem for folder in map_directories(server) for p in folder.glob('*.bsp')
+             if MAP_NAME.fullmatch(p.stem)}
+    return [{'name': name, 'mode_hint': MODES.get(name.split('_')[0], 'unknown'),
+             'verification': 'untested'} for name in sorted(names)]
+
+
+def map_directories(root):
+    yield root/'tf/maps'
+    manifest = root/'.offline-casual-native-server.json'
+    if os.name == 'nt' and manifest.is_file():
+        client_maps = json.loads(manifest.read_text(encoding='utf-8')).get('client_maps')
+        if client_maps:
+            yield Path(client_maps)
 
 
 def server_executable(root: Path):
     # The legacy srcds_run defaults to srcds_linux (32-bit), even on x86-64.
     # Our runtime/extensions target x64. Keep Valve's x64 wrapper first so it
     # supplies the correct library paths; never silently fall back to 32-bit.
-    names = ('srcds_win64.exe', 'srcds.exe') if os.name == 'nt' else ('srcds_run_64', 'srcds_linux64')
+    names = ('srcds_win64.exe',) if os.name == 'nt' else ('srcds_run_64', 'srcds_linux64')
     for name in names:
         if (root/name).is_file():
             return root/name
@@ -171,7 +181,7 @@ def _uninstall(root):
 def plan(root: Path, map_name: str, performance='balanced', minimum=6, maximum=None, rng=None):
     root = check_server(root)
     valid_map(map_name)
-    if not (root/'tf/maps'/f'{map_name}.bsp').is_file():
+    if not any((folder/f'{map_name}.bsp').is_file() for folder in map_directories(root)):
         raise ValueError('Map is not installed in the dedicated server')
     cap, interval = PERFORMANCE[performance]
     maximum = cap if maximum is None else maximum
@@ -197,8 +207,9 @@ def install_curated_navigation(root: Path, map_name: str):
     if not (root/'.offline-casual-native-server.json').is_file() or not manifest.is_file():
         return
     metadata = json.loads(manifest.read_text())
-    bsp = root/'tf/maps'/f'{map_name}.bsp'
-    if not bsp.is_file():
+    bsp = next((folder/f'{map_name}.bsp' for folder in map_directories(root)
+                if (folder/f'{map_name}.bsp').is_file()), None)
+    if bsp is None:
         return
     with bsp.open('rb') as stream:
         if stream.read(4) != b'VBSP':
@@ -245,7 +256,9 @@ def _launch(root, settings, state):
         raise ValueError('Session config was modified outside the launcher')
     lock = root/'.offline-casual-running'
     lock.mkdir()  # Prevent two managed servers using the same configs and logs.
+    process = None
     try:
+        environment = os.environ.copy()
         install_curated_navigation(root, settings['map'])
         payload = dumps({'OfflineCasualSession': settings}).encode()
         config_path.write_bytes(payload)
@@ -255,8 +268,11 @@ def _launch(root, settings, state):
         command = [str(executable), '-game', 'tf', '-insecure', '-nohltv', '-norestart',
                    '-ip', '127.0.0.1', '-port', '27015', '-maxplayers', str(settings['maxplayers']),
                    '+sv_lan', '1', '+sv_cheats', '1', '+net_usesocketsforloopback', '1', '+map', settings['map']]
-        environment = os.environ.copy()
-        if executable.name == 'srcds_linux64':
+        if executable.name == 'srcds_win64.exe':
+            command.insert(1, '-console')
+            if (root/'.offline-casual-native-server.json').is_file():
+                environment.update(SteamAppId='243750', SteamGameId='243750')
+        elif executable.name == 'srcds_linux64':
             environment.setdefault('SteamEnv', '1')
             # Direct-binary fallback has no Valve shell wrapper to set this.
             paths = [str(root/'bin/linux64'), str(root/'bin')]
@@ -275,6 +291,9 @@ def _launch(root, settings, state):
         (lock/'pid').write_text(str(process.pid))
         return process, lock
     except BaseException:
+        if process is not None:
+            terminate_server(process, force=True)
+            process.wait()
         (lock/'pid').unlink(missing_ok=True)
         lock.rmdir()
         raise
@@ -303,10 +322,7 @@ def client_executable(tf2: Path):
 def clear_lock(lock):
     root = Path(lock).parent.resolve()
     with server_operation(root):
-        if os.name == 'nt':
-            (lock/'pid').unlink(missing_ok=True)
-            if lock.exists(): lock.rmdir()
-        else: assert_stopped(root)
+        assert_stopped(root)
 
 
 def terminate_server(process, force=False):
